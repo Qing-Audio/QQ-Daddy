@@ -1,5 +1,13 @@
 # QQ Daddy · 开发交接 / Development handoff
 
+## 未发布 · REAPER 离线渲染 / Unreleased REAPER render fix
+
+- 在 Windows x64、REAPER 7.86 上，给同一合成工程加两条 OSARA 默认空监听。1.5.44 预检通过，独立配置缺少对应扩展，载入提示使渲染超时。提高超时无法解决。SWS 2.14 简单快照在旧版预检被拒绝，直接交给缺少 SWS 的宿主也会卡住。
+- 先按记录内容识别默认空监听、简单轨道快照和显示数据。其他结构优先保留，复制本机已安装的扩展到临时配置，核对宿主回存记录。加载失败时尝试隔离副本。比较开关默认关闭。两版不同则保留带扩展版。见[第 16 篇](Manuals/16-REAPER%20渲染与%20Cubase%20Pattern.md#reaper-extensions)。
+- 运行 `python -B packaging/check_reaper_extensions.py --output <新目录>`。可加 `--host <REAPER 可执行文件>` 实测，或加 `--cli <匹配的构建>` 改测安装包。测试包括改名、混合记录、加载失败、不同音频、源文件变化和空输出。另用真实 SWS 发送快照、OSARA 默认监听与缺失扩展做合成工程验证。未验证 Mac 或所有第三方扩展。回退到 1.5.44 时，对含扩展的工程改用原生导出。
+
+On Windows with REAPER 7.86, the original isolated renderer stalled on a load warning. The new renderer identifies inactive data by content, tries other records with installed extensions and falls back to an isolated mix if needed. Sample comparison is optional. Tests cover renamed records and simulated differences. Mac and other third-party extension behavior remain unverified. Use native export for affected projects if reverting to 1.5.44.
+
 ## 1.5.44 Stable · 2026-12-28
 
 本项目采用连续数字版本。稳定版由维护者明确指定。上一稳定基线为 1.5.42，上一次对外发行是 1.5.38。公开整理未改应用功能、DSP、工程格式或已交付的安装包。按[逐版记录](CHANGELOG.md)定位对应版本，用同一标签的代码、独立测试副本和同版本的用户材料复测。

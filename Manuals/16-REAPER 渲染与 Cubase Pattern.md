@@ -37,18 +37,25 @@
 
 4. 只有收到 `rendered=true` 和 `verification.file_verified=true` 才可报告生成。核对 `frames`、`duration_error_frames`、`peak_dbfs`、`sha256`，再试听头、中、尾。示例预期 576000 帧，允许前后差 1 帧。不要把解码通过当成插件加载、路由或混音听感通过。未实际试听就说明这一点。
 
-**遇到 EXTENSIONS 或 OSARA 怎么办**
+<a id="reaper-extensions"></a>
 
-先运行上面的 check。不要改写原工程，也不用关闭 OSARA、删除扩展块或改动读屏设置。
+**遇到 EXTENSIONS、OSARA 或 SWS 怎么办**
 
-| 预检结果 | 下一步 |
+按前面的步骤预检和导出即可，不用填写扩展名单。修复版只改临时副本。无需关闭读屏、删除扩展或替换用户键位。已发布的 1.5.44 安装包尚未包含此修复。
+
+| 预检结果 | 默认处理 |
 |---|---|
-| 没有 `extension_block` 字段 | 普通工程照常检查。旧版如果报错，先核对实际运行的 CLI 是否已到 1.5.44 |
-| `extension_block=empty` | 唯一一个工程顶层 EXTENSIONS 为空或只有空白。保持原样，仍须检查 ready 和 blocking |
-| `extension_block=osara_peakwatcher_default` | 顶层块中只有一个 OSARA_PEAKWATCHER，含两条默认的 WATCHER NONE。设置会带入临时工程。按第 3 步继续 |
-| 报错提到其他扩展名、非默认监听、重复块、子工程或队列 | 停止提交。记录块名及原因，保留原工程。可在 REAPER 中按同一范围原生导出到新文件并核对 |
+| 没有 `extension_block` 或值为 `empty` | 普通工程照常渲染，保留空 EXTENSIONS |
+| `extension_block=osara_peakwatcher_default` 或 `omitted` | 根据内容识别两条默认空监听、简单轨道快照和支持的纯显示记录。临时副本跳过这些数据，按当前保存的混音渲染一次 |
+| `extension_block=native` | 有未识别的记录时，优先用独立配置加载本机已安装的 REAPER 扩展，核对回存记录并渲染一次。未能加载或核实时，自动尝试不带扩展记录的副本 |
 
-已绑定轨道或效果器的监听、修改过的阈值、其他扩展数据暂未支持。读屏朗读、现场监听和独立主输出渲染要分别验证。若 Agent ZIP 较新而实际启动了旧版 CLI，只更新指南无法改变检查结果。
+正常使用无需额外参数。只处理可信的工程和本机扩展。预检不会启动进程。导出会为独立实例临时复制本机 UserPlugins 中的 REAPER 扩展库。不会从工程指定的位置安装插件。依赖其他文件、外部设备或用户专用设置的扩展可能无法完整运行。
+
+**结果怎么读**　先核对第 4 步的音频校验，再看 `warnings`、`omitted_extensions` 和 `extension_comparison`。若 `selected=with_extensions`，已保留带扩展的导出。回存记录一致无法证明每项功能都生效。若为 `isolated` 或 `unconfirmed`，告知用户哪些扩展可能未生效，建议和原工程试听对照。最终只交付一个 WAV。
+
+**可选声音对照**　在 check 和 render 中同时加 `"compare_extensions":true`。有扩展记录时会先后渲染两版，按相同时间范围逐样本比较。需要额外时间和临时磁盘空间。`status` 可为 `not_requested`、`identical`、`different` 或 `unavailable`。两版不同时仍保留通过校验的带扩展版。差值峰值见 `verification.comparison.null_peak_dbfs`。随机音源也可能产生差异，本次结果只适用于这个工程和范围。
+
+源文件变化、缺失媒体、损坏的工程结构、子工程、队列和已有输出仍按原有规则处理。若没有通过校验的音频，不能报告已导出。
 
 **范围和边界**
 

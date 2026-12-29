@@ -1,5 +1,18 @@
 # QQ Daddy · 更新记录 / Changelog
 
+## 未发布 / Unreleased
+
+修复 REAPER 默认空监听导致的离线渲染超时。按记录内容自动处理扩展，无需名单。优先保留可能影响声音的扩展，加载失败时自动尝试隔离渲染并提示。[可选逐样本对照](Manuals/16-REAPER%20渲染与%20Cubase%20Pattern.md#reaper-extensions)默认关闭。
+
+Fixed a REAPER offline render timeout with inactive watchers. The renderer handles extension data by content, tries installed extensions for unfamiliar records and falls back to an isolated mix with a warning. Sample comparison is opt-in.
+
+```text
+Based on QQ Daddy by Qing Audio / Ziqing Gu.
+Original source: https://github.com/Qing-Audio/QQ-Daddy
+Modified by: LSC97LSC
+Modification date and summary: 2026-12-29 — Handle REAPER extension records during offline rendering and add optional audio comparison.
+```
+
 <a id="history"></a>
 ## 4. 逐版本更新记录 / Version history
 

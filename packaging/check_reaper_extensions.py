@@ -1,4 +1,4 @@
-"""REAPER render allowlist. Uses synthetic impulses. Only --host enables real rendering."""
+"""REAPER extension rendering. Uses synthetic impulses. Only --host enables real rendering."""
 import argparse
 import json
 import os
@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import wave
+import uuid
 from unittest.mock import patch
 
 from check_reaper_patterns import fixture, impulse, sha
@@ -15,10 +16,97 @@ import product_edition
 
 DEFAULT = '      WATCHER NONE TYPE 0 FOLLOW 0 LEVEL 0 HOLD 0 NOTIFY 1 1\n'
 WATCH = '    <OSARA_PEAKWATCHER\n' + DEFAULT * 2 + '    >\n'
+SNAPSHOT = '''    <SWSSNAPSHOT "Mix 1" 1 559 1700000000 ""
+      <TRACK {00000000-0000-0000-0000-000000000000} 0.25 0 0 0 1 3 0 0 1 -1 1 -1 0 1 0
+        NAME "" 0
+        HWOUT 0 0 1 0 0 0 0 -1:U -1
+      >
+    >
+'''
+LABELS = '    <MIX_LABELS "标签"\n      <GROUP\n        COLOR 123\n      >\n    >\n'
 
 
 def block(contents=''):
     return '  <EXTENSIONS\n' + contents + '  >\n'
+
+
+def compare_paths(work, init, request):
+    # No real extension DLL runs here. Only the process boundary is simulated.
+    # Both WAVs go through the production decoder, comparison and publication.
+    sample = work/'unknown-effect.rpp'
+    state = block('    <MYSTERY_AUDIO\n      GAIN 0.25\n    >\n')
+    raw = (init + state + '>\n').encode()
+    sample.write_bytes(raw)
+    scenarios = {
+        'equal': ('identical', 'with_extensions'),
+        'delta': ('different', 'with_extensions'),
+        'no-baseline': ('unavailable', 'with_extensions'),
+        'no-extension': ('unavailable', 'isolated'),
+        'lost-record': ('unavailable', 'isolated'),
+        'only-original': ('unavailable', 'unconfirmed'),
+        'native-silent': ('unavailable', 'isolated'),
+        'no-audio': (None, None),
+    }
+    for scenario, (status, selected) in scenarios.items():
+        q = request(sample)
+        out = work/(scenario+'.wav')
+        q['destination'] = str(out)
+        calls = []
+
+        def host(exe, job, ini, timeout, *, reference=False):
+            calls.append(reference)
+            data = job.read_text(encoding='utf8')
+            assert (state in data) == reference
+            if (scenario=='no-audio' or scenario==('no-extension' if reference else 'no-baseline')
+                    or (scenario=='only-original' and not reference)):
+                raise ValueError('Synthetic host failure')
+            if reference:
+                proof = data.replace('GAIN 0.25','GAIN 1.0') if scenario in ('lost-record','only-original') else data
+                (job.parent/'loaded.rpp').write_text(proof, encoding='utf8')
+            level = 100 if reference and scenario != 'equal' else 200
+            if scenario=='native-silent' and reference:
+                level = 0
+            with wave.open(str(job.parent/'mix.wav'), 'wb') as wav:
+                wav.setparams((2,3,48000,0,'NONE','not compressed'))
+                wav.writeframes(level.to_bytes(3,'little')*2*39600)
+
+        with patch.object(rr,'executable',return_value=work/'reaper.exe'), \
+             patch.object(rr,'prepare_extensions',return_value=True), patch.object(rr,'launch',host):
+            c = rr.execute(q)
+            assert c['ready'] and not calls and c['extension_block']=='native'
+            try:
+                r = rr.execute(dict(q,action='render',trusted=True,source_sha256=c['source_sha256'],compare_extensions=True))
+            except ValueError:
+                assert scenario=='no-audio' and not out.exists()
+                continue
+        assert status and r['extension_comparison']['status']==status, (scenario, r)
+        assert r['extension_comparison']['selected']==selected
+        assert r['extension_comparison']['records_confirmed']==(selected=='with_extensions')
+        assert calls==[True,False] and sample.read_bytes()==raw
+        assert r['verification']['sha256']==sha(out) and r['rendered']
+        assert r.get('omitted_extensions',[]) == (['MYSTERY_AUDIO'] if selected=='isolated' else [])
+        with wave.open(str(out),'rb') as wav:
+            assert int.from_bytes(wav.readframes(1)[:3],'little')==(100 if scenario in ('delta','no-baseline','only-original') else 200)
+        if status=='different':
+            assert not r['verification']['comparison']['identical']
+            assert r['verification']['comparison']['null_peak_dbfs'] is not None
+    calls.clear()
+    q['destination'] = str(work/'one-pass.wav')
+    scenario = 'delta'
+    with patch.object(rr,'executable',return_value=work/'reaper.exe'), \
+         patch.object(rr,'prepare_extensions',return_value=True), patch.object(rr,'launch',host):
+        r = rr.execute(dict(q,action='render',trusted=True,source_sha256=sha(sample)))
+    assert calls == [True] and r['extension_comparison']['status']=='not_requested'
+    assert r['extension_comparison']['selected']=='with_extensions'
+    calls.clear()
+    scenario = 'no-extension'
+    out = work/'automatic.wav'
+    with patch.object(rr,'executable',return_value=work/'reaper.exe'), \
+         patch.object(rr,'prepare_extensions',return_value=True), patch.object(rr,'launch',host):
+        r = rr.execute(dict(q,action='render',destination=str(out),trusted=True,source_sha256=sha(sample)))
+    assert calls == [True,False] and r['extension_comparison']['status']=='not_requested'
+    assert r['extension_comparison']['selected']=='isolated' and r['verification']['sha256']==sha(out)
+    return list(scenarios)+['one-pass','automatic']
 
 
 def run(args):
@@ -35,10 +123,11 @@ def run(args):
     os.environ.update(APPDATA=str(work), LOCALAPPDATA=str(work), QQ_DADDY_SETTINGS_DIR=str(work/'settings'))
     version = product_edition.current.version
 
+    cli = [args.cli] if args.cli else [sys.executable, str(Path(rr.__file__).with_name('qq_ai_daddy.py'))]
+
     def call(q, via, refusal=None):
-        cli = args.cli
         if via == 'cli':
-            p = subprocess.run([cli, '--project-api', '-'], input=json.dumps(dict(q, op='reaper.render')).encode(),
+            p = subprocess.run([*cli, '--project-api', '-'], input=json.dumps(dict(q, op='reaper.render')).encode(),
                                capture_output=True, timeout=75)
             r = json.loads(p.stdout)
             assert bool(p.returncode) == bool(refusal), (p.returncode, r)
@@ -47,7 +136,7 @@ def run(args):
                        dict(method='notifications/initialized'),
                        dict(id=2, method='tools/call', params=dict(name='reaper_render', arguments=q))]
             data = b''.join((json.dumps(dict(row, jsonrpc='2.0'))+'\n').encode() for row in request)
-            p = subprocess.run([cli, '--daw-mcp'], input=data, capture_output=True, timeout=75, check=True)
+            p = subprocess.run([*cli, '--daw-mcp'], input=data, capture_output=True, timeout=75, check=True)
             hello, reply = map(json.loads, p.stdout.splitlines())
             assert hello['result']['serverInfo']['version'] == version
             payload = reply['result']
@@ -63,16 +152,24 @@ def run(args):
         return dict(action='check', source=str(path), destination=str(path.with_suffix('.wav')),
                     start=.125, end=.95, sample_rate=48000, timeout_seconds=35)
 
+    watch_id, snapshot_id = ('TEST_'+uuid.uuid4().hex for _ in range(2))
     valid = [
-        ('ordinary', '', None),
-        ('empty', block(), 'empty'),
-        ('whitespace', block('   \t\n\n'), 'empty'),
-        ('osara', block(WATCH), 'osara_peakwatcher_default'),
-        ('tabs', block('\n' + WATCH.replace(' NONE ', '\tNONE\t') + '  \n'), 'osara_peakwatcher_default'),
+        ('ordinary', '', None, []),
+        ('empty', block(), 'empty', []),
+        ('whitespace', block('   \t\n\n'), 'empty', []),
+        ('osara', block(WATCH), 'osara_peakwatcher_default', ['OSARA_PEAKWATCHER']),
+        ('tabs', block('\n' + WATCH.replace(' NONE ', '\tNONE\t') + '  \n'), 'osara_peakwatcher_default',
+         ['OSARA_PEAKWATCHER']),
+        ('sws', block(SNAPSHOT + SNAPSHOT.replace('"Mix 1" 1', '"混音" 2')), 'omitted', ['SWSSNAPSHOT']),
+        ('mixed', block(WATCH + SNAPSHOT), 'omitted', ['OSARA_PEAKWATCHER', 'SWSSNAPSHOT']),
+        ('labels', block(LABELS + WATCH), 'omitted', ['MIX_LABELS', 'OSARA_PEAKWATCHER']),
+        ('renamed', block(WATCH.replace('OSARA_PEAKWATCHER',watch_id) +
+                          SNAPSHOT.replace('SWSSNAPSHOT',snapshot_id)), 'omitted', sorted([watch_id,snapshot_id])),
     ]
     summary = {}
     baseline = None
-    for number, (name, extension, expected) in enumerate(valid):
+    plain_lines = rr.inspect_rpp(source.encode(), work)[0]
+    for number, (name, extension, expected, omitted) in enumerate(valid):
         path = work/(name + '.rpp')
         project = (init + extension + '>\n' if name != 'tabs' else
                    source.replace('  <TRACK\n', extension + '  <TRACK\n'))
@@ -84,13 +181,18 @@ def run(args):
         job = work/name
         job.mkdir()
         copy = rr.make_copy(lines, job, .125, .95, 48000).read_text('utf8')
-        assert copy.count('<EXTENSIONS') == int(bool(extension))
-        assert extension in copy and 'old.wav' not in copy and '$track' not in copy
+        if omitted:
+            assert '<EXTENSIONS' not in copy and lines == plain_lines, name
+        else:
+            assert copy.count('<EXTENSIONS') == int(bool(extension)) and extension in copy
+        assert 'old.wav' not in copy and '$track' not in copy
         assert 'RENDER_NORMALIZE' not in copy and 'RENDER_CFG2' not in copy
         assert 'RENDER_STEMS 0' in copy
         for via in ('cli','mcp'):
             check = call(req, via)
             assert check.get('extension_block') == expected and not check['rendered']
+            assert check.get('omitted_extensions', []) == omitted
+            assert all(any(tag in w for w in check['warnings']) for tag in omitted)
             assert check['expected_frames']==39600 and check['source_sha256']==sha(path)
             assert check['ready']==bool(args.host) and not Path(req['destination']).exists()
         summary[name] = expected
@@ -98,6 +200,7 @@ def run(args):
             render = dict(req, action='render', trusted=True, source_sha256=sha(path))
             result = call(render, 'cli' if name in ('ordinary','empty','tabs') else 'mcp')
             assert result['rendered'] and result.get('extension_block') == expected
+            assert result.get('omitted_extensions', []) == omitted
             out = Path(req['destination'])
             assert result['verification']['file_verified'] and result['verification']['sha256'] == sha(out)
             with wave.open(str(out), 'rb') as wav:
@@ -109,17 +212,41 @@ def run(args):
             assert audio == baseline
         assert path.read_bytes()==raw and sha(media)==media_hash
 
+    # These names have no effect on the decision. Only the body changed.
+    for name, contents in [
+        ('unknown', '    <OTHER_EXTENSION\n      PARAM 0.2\n    >\n'),
+        ('flat', '    CUSTOM&STATE 1 2\n    CUSTOM&STATE 1 2\n'),
+        ('after', WATCH + '<OTHER_EXTENSION\n      PARAM 0.2\n    >\n'),
+        ('old-name', '    <SWSSNAPSHOT\n      ROUTE 2\n    >\n'),
+        ('active', WATCH.replace('NONE','TRACK MASTER',1)),
+        ('value', WATCH.replace('HOLD 0','HOLD -1',1)),
+        ('old-name2', '    <OSARA_PEAKWATCHER\n      GAIN 0.3\n    >\n'),
+        ('snapshot-fx', SNAPSHOT.replace('NAME "" 0','<FXCHAIN\n>')),
+        ('future', LABELS.replace('COLOR 123','COLOR 123\n        GAIN 0.1')),
+    ]:
+        p = work/(name+'.rpp')
+        p.write_bytes((init+block(contents)+'>\n').encode())
+        q = request(p)
+        for via in ('cli','mcp'):
+            c = call(q,via)
+            assert c['extension_block']=='native' and c['ready']==bool(args.host)
+            assert not c['rendered'] and not Path(q['destination']).exists()
+    if args.host:
+        # The test profile has no UserPlugins. A missing extension must not
+        # prevent delivery of the checked isolated render.
+        r = call(dict(q,action='render',trusted=True,source_sha256=sha(p),compare_extensions=True), 'cli')
+        assert r['extension_comparison']['selected']=='isolated'
+        assert r['extension_comparison']['status']=='unavailable'
+        with wave.open(q['destination'],'rb') as wav:
+            assert wav.readframes(39600)==baseline
+
+    comparisons = compare_paths(work, init, request)
     refused = {
-        'unknown': (block('    <OTHER_EXTENSION\n    >\n'), 'OTHER_EXTENSION'),
-        'after': (block(WATCH+'    <OTHER_EXTENSION\n    >\n'), 'OTHER_EXTENSION'),
         'record': (block('    FILE "file.wav"\n'), 'EXTENSIONS'),
-        'active': (block(WATCH.replace('NONE','TRACK MASTER',1)), 'OSARA_PEAKWATCHER'),
-        'trackfx': (block(WATCH.replace('NONE','TRACKFX MASTER 0',1)), 'OSARA_PEAKWATCHER'),
-        'value': (block(WATCH.replace('HOLD 0','HOLD -1',1)), 'OSARA_PEAKWATCHER'),
-        'tail': (block(WATCH.replace('1 1\n','1 1 EXTRA\n',1)), 'OSARA_PEAKWATCHER'),
-        'one': (block(WATCH.replace(DEFAULT,'',1)), 'OSARA_PEAKWATCHER'),
-        'three': (block(WATCH.replace(DEFAULT,DEFAULT*2,1)), 'OSARA_PEAKWATCHER'),
-        'duplicate-watcher': (block(WATCH*2), 'EXTENSIONS'),
+        'nested-queue': (block(LABELS.replace('COLOR 123','<RENDER_QUEUE\n>')), 'RENDER_QUEUE'),
+        'nested-source': (block(LABELS.replace('COLOR 123','<SOURCE RPP_PROJECT\n>')), 'SOURCE'),
+        'invalid-close': (block(LABELS.replace('COLOR 123','> malformed')), 'EXTENSIONS'),
+        'nested-extensions': (block(LABELS.replace('COLOR 123',block())), 'EXTENSIONS'),
         'duplicate': (block()*2, 'EXTENSIONS'),
         'header': ('  <EXTENSIONS other\n  >\n', 'EXTENSIONS'),
         'nested': ('  <TRACK\n'+block()+'  >\n', 'EXTENSIONS'),
@@ -144,7 +271,7 @@ def run(args):
                 assert reason in str(exc), (name, exc)
             else:
                 raise AssertionError(name)
-        if name in ('unknown','active','queue','project'):
+        if name in ('nested-queue','nested-source','queue','project'):
             for via in ('cli','mcp'):
                 call(q,via,reason)
         assert bad.read_bytes()==raw and not Path(q['destination']).exists()
@@ -164,8 +291,8 @@ def run(args):
             raise AssertionError('Stale check accepted')
     assert not edited.with_suffix('.wav').exists()
     assert not list(work.glob('qd-reaper-*')) and not (work/'old.wav').exists()
-    return dict(version=version, pass_cli_and_mcp=summary, rejected=list(refused),
-                stale_hash_blocked=True, source_unchanged=True, render_copy_preserved=True,
+    return dict(version=version, pass_cli_and_mcp=summary, comparisons=comparisons, rejected=list(refused),
+                stale_hash_blocked=True, source_unchanged=True, render_copy_checked=True,
                 real_host=bool(args.host), pcm_identical=True if args.host else None,
                 frames_each=39600 if args.host else None)
 
@@ -173,7 +300,7 @@ def run(args):
 if __name__=='__main__':
     p = argparse.ArgumentParser()
     p.add_argument('--output',type=Path,required=True)
-    p.add_argument('--cli',type=Path,required=True)
+    p.add_argument('--cli',type=Path,help='Packaged CLI (defaults to the source checkout)')
     p.add_argument('--host',type=Path,help='Explicit separate test REAPER executable')
     args=p.parse_args()
     args.output.mkdir(exist_ok=True,parents=True)

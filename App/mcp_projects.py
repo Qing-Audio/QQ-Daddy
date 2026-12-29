@@ -22,15 +22,17 @@ def tool(name,desc,props,required,edit=False):
 TOOLS = {t['name']:t for t in [
     tool('project_formats','List supported local file formats separately from live DAW control.',{},[]),
     tool('reaper_render','Render a trusted saved local RPP master using a separate installed REAPER instance. '
-         'Preserves an empty EXTENSIONS block or the two default OSARA_PEAKWATCHER entries. '
-         'For other extensions, keep the source intact and use native REAPER export. '
+         'Recognizes inactive extension records by content. Other records use installed local extensions first. '
+         'Review warnings and omitted_extensions if the isolated mix was used. '
          'Check first (no launch), then render with the same settings, source_sha256, trusted=true and a NEW destination WAV. '
          'Stereo PCM_24. Seconds from project zero. End defaults to last item, add tail explicitly. '
          'Verify plug-ins and routing separately. No live control or MIDI bridge.',
          dict(action=dict(type='string',enum=['check','render']),source=PATH,destination=PATH,source_sha256=TEXT,
               start=dict(type='number',minimum=0),end=dict(type='number',minimum=0),
               sample_rate=dict(type='integer',enum=[44100,48000,88200,96000,176400,192000]),
-              trusted=dict(type='boolean'),timeout_seconds=dict(type='integer',minimum=5,maximum=7200)),
+              trusted=dict(type='boolean'),timeout_seconds=dict(type='integer',minimum=5,maximum=7200),
+              compare_extensions=dict(type='boolean',default=False,
+                                      description='Optional second pass without extensions. Compare samples and keep the original mix.')),
          ['action','source'],True),
     tool('project_summary','Read a saved project or .logicx package using an absolute local path, returning SHA256 and counts. '
          'For Logic d109 check logic_diagnostics for CC in or outside regions and rows without recognized regions. Does not include unsaved changes.',dict(source=PATH),['source']),

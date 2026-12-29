@@ -460,9 +460,9 @@ def build(cli, lite):
     index['reaper_render']=dict(guide=saved_topic,cli='reaper.render',mcp='reaper_render',
         actions=['check','render'],source='saved local .rpp',requires_installed_host=True,
         live_host=False,output='new PCM_24 stereo WAV',range_unit='seconds',
-        extension_block=dict(since='1.5.43',optional=True,accepted=['empty','osara_peakwatcher_default'],
-            scope='One top-level EXTENSIONS, empty or two default WATCHER NONE rows in OSARA_PEAKWATCHER.',
-            unsupported='Stop and report. Keep extension data intact. Export a new file in REAPER.'),
+        extension_block=dict(optional=True,accepted=['empty','osara_peakwatcher_default','omitted','native'],
+            scope='Classify extension data by content. Unknown records use installed extensions first, then an isolated fallback.',
+            compare_extensions='Optional second pass. Check extension_comparison, warnings and omitted_extensions.'),
         render_requires=['source','destination','source_sha256','trusted'],verify=['rendered','verification.file_verified','verification.frames'])
     index['cubase_patterns']=dict(guide=saved_topic,cli=['summary','query','midi_parts','diagnose_project'],
         kind='pattern',steps_decoded=False,ppq=480,read_only=True,loss_count='patterns_skipped',
