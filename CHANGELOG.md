@@ -3,6 +3,21 @@
 <a id="history"></a>
 ## 4. 逐版本更新记录 / Version history
 
+### 未发布 · REAPER 编曲 / Unreleased REAPER editing
+
+REAPER 编曲支持在新副本上加轨、重排、设置文件夹、颜色和推子分组。可增删、复制和移动片段，管理标记与区域，替换或移除普通轨道插件。新增七个 MCP 工具，覆盖上述操作及已有的新建工程、事件编辑、插件和受限记录查询。见[编曲说明](Manuals/16-REAPER%20渲染与%20Cubase%20Pattern.md#reaper-arrangement)。
+
+Saved REAPER arrangements now support track layouts, folders, colors, fader links, item edits, markers, regions and replacement or removal of plain FX slots. Seven new MCP tools share the saved-project CLI operations.
+
+```text
+Based on QQ Daddy by Qing Audio / Ziqing Gu.
+Original source: https://github.com/Qing-Audio/QQ-Daddy
+Modified by: LSC97LSC
+Modification date and summary: 2026-12-30 — Add saved REAPER arrangement editing, MCP tools and isolated host checks.
+```
+
+### 已发布记录 / Released versions
+
 1.5.24 至 1.5.26 随 1.5.27 合并交付，1.5.28 至 1.5.31 随 1.5.32 合并交付，两段均无独立安装包。
 Development between 1.5.24 and 1.5.26 shipped with 1.5.27. Work from 1.5.28 through 1.5.31 shipped with 1.5.32. Neither group had separate installers.
 

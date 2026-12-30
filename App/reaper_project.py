@@ -11,6 +11,8 @@ from mcp_mixdown import need, local, stamp, digest
 from portable_projects import encoded, TEXT, limited, MAX_DOCUMENT
 from parameter_model import Row, Index, number
 from reaper_events import Midi
+from reaper_layout import track_info
+from reaper_markers import index_markers
 
 LANES={'volume':b'VOLENV2','pan':b'PANENV2','mute':b'MUTEENV'}
 BOUNDS={'volume':(0,4),'pan':(-1,1),'mute':(0,1)}
@@ -129,16 +131,27 @@ class Document:
         self.lanes={}
         self.fx={}
         self.pools=Counter(x.split()[1].lower() for x in self.lines if x.lstrip().startswith(b'POOLEDEVTS') and len(x.split())>=2)
+        depth=0
+        self.depths=[]
         for i,t in enumerate(self.root.find(b'TRACK'),1):
             track='track-'+str(i)
             self.track_ids[track]=t
             row=self.add(track,'track',t)
             self.basic(row,t)
             self.track(row,t)
+            try:
+                metadata=track_info(self,t,depth)
+                row.values.update(metadata)
+                self.depths.append(depth)
+                depth += metadata['folder_delta']
+            except (ValueError,IndexError):
+                self.gap(track,'Unsupported folder, color or volume group')
             for item in t.find(b'ITEM'):
                 r=self.add(track,'clip',item)
                 self.basic(r,item)
                 self.clip(r,item)
+        self.end_depth=depth
+        self.markers=index_markers(self)
         for track,t in self.track_ids.items():
             self.index_fx(track,t)
             for key,tag in LANES.items():
@@ -499,13 +512,19 @@ def execute(path,q,version):
 
 def create(q):
     """Write a small, constant-tempo RPP using only supplied tracks, events and media."""
-    from reaper_events import fresh, message, validate, check, shaped, END
-    import wave
     need(q.keys()<={'op','destination','bpm','tracks','sample_rate'},'Unknown reaper.create field')
     path=destination(q.get('destination'))
     bpm=val(q.get('bpm',120),20,400)
     rate=val(q.get('sample_rate',48000),8000,384000,True)
     tracks=q.get('tracks')
+    raw,doc,report=compose(tracks,bpm,rate)
+    return dict(**publish(path,raw),**report)
+
+
+def compose(tracks,bpm,rate=48000):
+    """Build and verify new track/item chunks for creation and arrangement."""
+    from reaper_events import fresh, message, validate, check, shaped, END
+    import wave
     need(type(tracks)==list and 1<=len(tracks)<=1024,'Expected 1 to 1024 tracks')
     lines=[b'<REAPER_PROJECT 0.1 "7.0/x64" 0',b'  TEMPO '+decimal(bpm)+b' 4 4',
            b'  SAMPLERATE '+decimal(rate)+b' 0 0']
@@ -513,7 +532,7 @@ def create(q):
     contents={}
     n=0
     for track in tracks:
-        need(type(track)==dict and track.keys()<={'name','items','volume','pan','mute','solo'},'Check track fields')
+        need(type(track)==dict and 'name' in track and track.keys()<={'name','items','volume','pan','mute','solo'},'Check track fields')
         n+=1
         vol=val(track.get('volume',1),0,4)
         pan=val(track.get('pan',0),-1,1)
@@ -563,6 +582,7 @@ def create(q):
             elif kind=='wav':
                 need(item.keys()<=keys|{'path','offset_seconds','length_seconds','fadein_seconds','fadeout_seconds'},
                      'Check WAV item fields')
+                need(isinstance(item.get('path'),str),'Expected an absolute WAV path')
                 media=local(item['path'],('.wav','.wave'))
                 stamp(media)
                 with wave.open(str(media),'rb') as f:
@@ -581,4 +601,4 @@ def create(q):
     doc=Document(raw)
     need(not doc.idx.gaps and len(doc.blocks)==n and all(k in doc.midi and doc.midi[k].content()==v
          for k,v in contents.items()),'New RPP check failed')
-    return dict(**publish(path,raw),tracks=len(tracks),items=total,verified_events=sum(sum(c.values()) for c in contents.values()))
+    return raw,doc,dict(tracks=len(tracks),items=total,verified_events=sum(sum(c.values()) for c in contents.values()))

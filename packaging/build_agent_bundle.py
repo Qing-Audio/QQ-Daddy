@@ -436,8 +436,10 @@ def build(cli, lite):
             scope='aggregate_counts_only',older_cli='summary_only',automatic_upload=False))
     import song_bundle
     saved_topic='16-REAPER 渲染与 Cubase Pattern.md'
-    if not any(t['name']=='reaper_render' for t in index['mcp']['tools']):
-        raise ValueError('Use a CLI with saved RPP render support')
+    saved_tools=['project_summary','project_query','project_apply_copy','reaper_gaps','reaper_create',
+                 'reaper_tracks','reaper_clips','reaper_markers','reaper_events','reaper_fx']
+    if not set(saved_tools+['reaper_render'])<={t['name'] for t in index['mcp']['tools']}:
+        raise ValueError('Use a matching CLI with saved RPP editing and render support')
     reaper_guide='20-REAPER实时控制.md'
     live_tools=['host_status','reaper_live_setup','reaper_live_read','reaper_live_set',
                 'reaper_live_add_fx','reaper_live_undo','reaper_live_close']
@@ -450,12 +452,14 @@ def build(cli, lite):
         guard='Latest page, same session. Targets expire after 90 s. No automatic retries.',
         scope='Active project. Saved RPP edits and saved master render stay separate.')
     index['reaper_edit']=dict(guide=saved_topic,entry='C / D',script='reaper_quickstart.py',
-        cli=['reaper.create','summary','query','gaps','apply','reaper.events','reaper.fx'],
-        mcp_saved=['project_summary','project_query','project_apply_copy'],
+        cli=['reaper.create','summary','query','gaps','apply','reaper.events','reaper.fx',
+             'reaper.tracks','reaper.clips','reaper.markers'],
+        mcp_saved=saved_tools,
         demo='python reaper_quickstart.py --cli "path/to/QQ Daddy CLI" --demo "NewFolder"',
-        kinds=['track','clip','note','cc','pitch_bend','automation_lane','automation','fx'],
+        kinds=['track','clip','note','cc','pitch_bend','automation_lane','automation','fx','marker','region'],
         units=dict(midi='per-clip source ticks, channel 1..16',volume='linear',pan='-1..1',automation='project seconds'),
-        fx_actions=['catalog','parameters','add','set'],host_required_for=['reaper.fx','reaper.render'],
+        fx_actions=['catalog','parameters','add','set','replace','delete'],
+        host_required_for=['reaper.fx','reaper.render'],fx_without_host=['delete'],
         live_host=False,private_settings=False,always_new_copy=True)
     index['reaper_render']=dict(guide=saved_topic,cli='reaper.render',mcp='reaper_render',
         actions=['check','render'],source='saved local .rpp',requires_installed_host=True,

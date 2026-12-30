@@ -22,6 +22,14 @@ The maintainer designated 1.5.44 as stable. The preceding stable baseline was 1.
 - 需要回退时先保留发生问题的工程副本与当前结果，再选择经过验证的版本。1.5.42 是历史稳定基线，无独立正式下载。回退软件不会撤销另存后的工程修改。
 - Keep the project copy and failing result before rollback. 1.5.42 was an internal stable milestone, with no standalone public download. Reinstalling software cannot undo project edits.
 
+## 未发布 · REAPER 编曲 / Unreleased REAPER arrangement editing
+
+- 在 1.5.44 尝试向已有 RPP 的空轨添加新片段、按顺序插入文件夹或直接从 MCP 创建工程时，缺少对应入口。现有事件编辑要求已有片段，单改位置不能复制整段。新增工具列表和请求示例见[第 16 篇 C](Manuals/16-REAPER%20渲染与%20Cubase%20Pattern.md#reaper-arrangement)。
+- 文件编辑和 MCP 共用工程读写。所有修改都写到新文件，操作前核对指纹，操作后重新查询轨道与片段 ID。重排时按旧轨索引更新 AUXRECV，保留非目标数据。复制时给单 Take 重新分配标识，避免编辑新片段连带修改原件。时间按工程秒与源片段 tick 区分。
+- 运行 `python -B packaging/check_reaper_arrangement.py`。加 `--host <REAPER 可执行文件>` 可在独立配置中实测。合成工程在 Windows x64、REAPER 7.86 核对了分组、颜色、发送、音符、CC、弯音、重叠区域、中文名称及 ReaSynth、ReaEQ、ReaComp。另跑原有编辑、扩展渲染、Pattern 和实时桥接测试。未测 Mac、所有第三方插件或复杂路由。需要回退时保留原工程，恢复上一个源码版本和配套说明。
+
+The CLI and MCP use the same saved-file writers. Run `packaging/check_reaper_arrangement.py` without a host for file tests or with `--host` for an isolated REAPER readback and stock plug-in tests. Windows REAPER 7.86 was exercised. macOS, third-party plug-ins and complex routing need separate validation. The original RPP remains available for rollback.
+
 ## 用户介绍与支持表 / User guide and DAW support
 
 **每次更新、发布，先维护[代码仓库首页的 README](README.md)。** 用户从这里了解最新版。先读当版程序、说明书和实测记录，再更新首页的版本、下载入口、功能、限制、配图和 DAW 支持表。先总览，后分章，依次介绍离线处理、工程迁徙、音频转 MIDI 和完整版的拆分分轨。保留作者指定的原文与顺序。截图要配文字，让使用读屏软件的人也能读到操作步骤。

@@ -80,7 +80,8 @@ def response(request):
                     serverInfo=dict(name='qq-daddy-daw',version=current.version),
                     capabilities={'tools':{}},
                     instructions=mcp_history.START+mcp_mixdown.START+'For unfamiliar instruments start with instrument_discover, instrument_probe, instrument_presets, instrument_load and instrument_audition. For live control use list_hosts and host_status. Cubase/Nuendo live MIDI clip insertion and .mid import are unavailable. Use project_midi_parts then project_edit_midi_parts for saved Part copies and new notes, project_query/project_apply_copy for existing fields. For anonymous count checks use project_diagnose. For previews use render_sources. For new FL Studio songs use fl_create or transfer_project format flp. For saved .logicx use project_query and project_apply_copy. No host needed for either. '
-                    'For saved RPP prefer offline project_query. Live REAPER requires an explicitly loaded local Lua action. Check host_status and read before every edit. '
+                    'For saved RPP start with project_query or reaper_create. Use reaper_tracks, reaper_clips, reaper_markers, reaper_events and reaper_fx for new copies. '
+                    'Check reaper_gaps and requery IDs on each copy. Live REAPER requires an explicitly loaded local Lua action. Check host_status and read before every edit. '
                     'Use only the requested active DAW. Ask about ambiguous projects or channels. '
                     'Read before editing. Never retry timeouts automatically. Do not use screen control.')
     elif method=='tools/list':

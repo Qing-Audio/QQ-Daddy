@@ -10,6 +10,7 @@
 |---|---|---|
 | 直接读写正在打开、尚未保存的工程 | [第 20 篇 · REAPER 实时控制](20-REAPER实时控制.md)。host_status → reaper_live_read | 需要。仅按需启用 Lua |
 | 从零建工程、编辑保存过的工程 | 本篇 C。用 `reaper.create` 或 `summary → query → apply` | 不需要 |
+| 已有工程加轨、建文件夹、复制片段、标记主副歌 | [本篇 C 的编曲操作](#reaper-arrangement)。先核对当前版本提供的工具 | 不需要 |
 | 写音符、CC、弯音和音量线 | 本篇 C。用 `reaper.events`，改已有值也可用 `apply` | 不需要 |
 | 查已保存的插件槽、旁通或恢复 | 本篇 C。查 `kind=fx`，只改可写的 `bypass` | 不需要 |
 | 加载音源或效果器，读写公开参数 | 本篇 D。用 `reaper.fx`，每次只处理一个独立插槽 | 需要，先在本机完成插件扫描和授权 |
@@ -82,7 +83,44 @@
 
 [Steinberg 官方的 Pattern 转 MIDI 操作](https://www.steinberg.help/r/cubase-pro/16.0/en/cubase_nuendo/topics/pattern_editor/pattern_events_converting_to_midi_parts_t.html)
 
-## C　离线 CLI 新建和修改 RPP
+## C　离线 CLI 和 MCP 新建和修改 RPP
+
+<a id="reaper-arrangement"></a>
+
+### 在已有 RPP 上接着编曲（未发布）
+
+先查 `tools/list`。以下新增工具需要包含编曲改动的版本，已发布的 1.5.44 安装包没有这些新接口。MCP 直接传各项参数，CLI 在同一份 JSON 里另加表中对应的 `op`。这些工具只处理已保存的文件。未保存现场仍按第 20 篇处理。
+
+| 想做的事 | MCP | CLI |
+|---|---|---|
+| 从零新建固定速度 4/4 工程 | `reaper_create` | `reaper.create` |
+| 查询不能编辑的记录 | `reaper_gaps` | `gaps` |
+| 加轨、文件夹、排序、颜色、推子分组 | `reaper_tracks` | `reaper.tracks` |
+| 新增、复制、移动、删除片段 | `reaper_clips` | `reaper.clips` |
+| 插入、修改或删除 MIDI 和包络点 | `reaper_events` | `reaper.events` |
+| 增删改标记和区域 | `reaper_markers` | `reaper.markers` |
+| 音源、效果器、公开参数 | `reaper_fx` | `reaper.fx` |
+
+1. 先用 `project_summary` 和 `project_query` 读原件。写已有工程时，使用本次查询的绝对路径 `source`、`source_sha256`、同目录未占用的 `destination`。以下片段只列操作字段，需加上这三个公共参数。一次请求里的所有 ID 都指向输入文件。每步核对新文件摘要，重新查询新副本的 ID 和指纹后再做下一步。
+2. 给钢琴加弦乐文件夹。REAPER 的普通轨道可以同时容纳音频和 MIDI。新轨可带第 1 节的 `items`。需要乐器时再给它加载音源。
+
+```json
+{"action":"append","tracks":[{"name":"弦乐","color":"#246E9E"},{"name":"小提琴","depth":1,"volume_group":2},{"name":"中提琴","depth":1,"volume_group":2},{"name":"大提琴","depth":1,"volume_group":2}]}
+```
+
+3. `action=layout` 按最终顺序列出每条旧轨一次，例如 `{"track":"track-2","depth":0}`，也可插入新轨。顶层深度为 0，比前一轨最多增加 1。原有文件夹需写出深度。变动层级会改变父轨音频路径，应试听核对。普通发送的来源索引会随重排更新。颜色用 `#RRGGBB` 或 `default`。同一 `volume_group` 的轨道加入同一个推子联动组（1 至 32），请先看原有分组。它与文件夹层级独立。
+4. 查询 `kind=clip` 后，把一段旋律复制到目标轨。下例中的 ID 仅作示范。
+
+```json
+{"edits":[{"action":"copy","clip_id":"node/2","track":"track-3","position_seconds":16}]}
+```
+
+   `move` 使用相同参数。不填 `track` 则留在原轨。`add` 使用 `track` 和一个 `item`，字段见第 1 节。新建 MIDI 片段按固定速度换算长度。复制支持普通单 Take 内嵌 MIDI 或 WAV，复制的 MIDI 独立，音频仍引用原素材。`delete` 使用 `clip_id`，仅移除副本里的整段，保留媒体文件。复杂 Take 或片段效果器请在 REAPER 里核对。
+5. 用 `reaper_markers` 标出段落。查询 `kind=marker` 或 `kind=region` 获取 ID。时间单位为工程秒。用 `update` 加 `id` 和要变更的字段改名、调整位置或颜色，用 `delete` 加 `id` 删除。
+
+```json
+{"edits":[{"action":"add","kind":"marker","position_seconds":0,"name":"前奏"},{"action":"add","kind":"region","position_seconds":16,"end_seconds":32,"name":"副歌","color":"#E09633"}]}
+```
 
 ### 第一次用，先用一个独立目录自测
 
@@ -150,7 +188,7 @@ python reaper_quickstart.py --cli "D:/Apps/QQ Daddy/QQ Daddy CLI.exe" --source "
 
 ## D　加载音源和效果器，调参后重新听
 
-这是 CLI 的独立宿主任务。只处理用户信任并明确要求处理的本地工程和插件。先确认电脑已有 REAPER 及完成扫描的插件。不会替用户安装软件、启用插件共享或连接正在混音的窗口。若无缓存、首次运行弹窗或名称冲突，请先在正常的 REAPER 内完成扫描和授权。一次只加载一个通常的轨道 VST 或 VST3 插槽。暂不覆盖输入 FX、主控 FX、容器内部、AU、JSFX、复杂路由或私有音色库页面。
+使用 CLI 的 `reaper.fx` 或编曲版 MCP 的 `reaper_fx`。只处理用户信任并明确要求处理的本地工程和插件。先确认电脑已有 REAPER 及完成扫描的插件。不会替用户安装软件、启用插件共享或连接正在混音的窗口。若无缓存、首次运行弹窗或名称冲突，请先在正常的 REAPER 内完成扫描和授权。一次只加载一个通常的轨道 VST 或 VST3 插槽。暂不覆盖输入 FX、主控 FX、容器内部、AU、JSFX、复杂路由或私有音色库页面。
 
 1. 先在本机查询已扫描目录。用 search 和 offset 翻页。名称必须来自实际目录。不要根据文件名猜测。
 
@@ -177,5 +215,7 @@ python reaper_quickstart.py --cli "D:/Apps/QQ Daddy/QQ Daddy CLI.exe" --source "
 ```
 
 5. 确认 `isolated_slot_reloaded=true`，改参还应检查 `parameters_verified`。只替换目标插槽状态，宿主验证使用空工程中的独立实例。自动化、外部采样库和实际路由可能影响声音。按本篇 A 渲染相同起止范围做前后对照，分别核实声音和参数。保存状态不一致或插件无法重载时，停止交付，保留源文件，报告错误。
+
+6. 编曲版支持替换和删除普通轨道插件。用 `project_query` 查 `kind=fx`，传入准确的 `fx_id`、`expect`（旧插件完整名称）、`trusted=true` 和写副本所需的三个公共参数。替换用 `action=replace`，另传新目录名称 `name`。新插件从默认状态开始，保留插槽旁通。删除用 `action=delete`，无需启动宿主，原插件安装文件保持不变。涉及参数包络、链接、容器等复杂结构时保留原件。操作后重新查整个效果器链，核对相邻槽和声音。
 
 Windows 在合成工程实测 REAPER 7.86，包含 ReaSynth、ReaEQ 和 DB-5035。其它插件与 macOS 的结果需分别验证。

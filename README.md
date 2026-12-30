@@ -287,6 +287,8 @@ Ask your agent to check the local models and split a drum recording into five WA
 
 #### Cubase、Nuendo、REAPER
 
+**REAPER 编曲（未发布）**　可在已保存工程的副本上加轨、建文件夹、整理颜色与推子分组，复制、移动或删除 MIDI 与 WAV 片段，管理标记、区域和普通插件插槽。命令行和 MCP 都能调用。见[编曲示例](Manuals/16-REAPER%20渲染与%20Cubase%20Pattern.md#reaper-arrangement)。
+
 | 软件或文件 | 离线能做什么 | 实时控制与使用限制 |
 | --- | --- | --- |
 | **Cubase** | 在 CPR 副本上加轨、改名，写音符、踏板、弯音、速度和部分自动化。可从模板使用音源。 | 14.0.41 已测选轨、推子及部分参数。12 的 MCP 只诊断连接。15、16 待实测。 |
@@ -335,6 +337,8 @@ Ask your agent to check the local models and split a drum recording into five WA
 The middle column covers saved files. The last column covers live control and what to check in the DAW. Live MCP control is experimental.
 
 #### Cubase, Nuendo and REAPER
+
+**Unreleased REAPER editing**　Use the CLI or MCP to add tracks, arrange folders, link faders, edit MIDI and WAV items, mark song sections and manage ordinary FX slots. Changes go to a new saved copy. See the [arrangement examples](Manuals/16-REAPER%20渲染与%20Cubase%20Pattern.md#reaper-arrangement).
 
 | DAW or format | What you can do offline | Live control and limits |
 | --- | --- | --- |

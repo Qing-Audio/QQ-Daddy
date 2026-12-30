@@ -28,6 +28,7 @@
 |---|---|---|
 | Ableton Live 处理已保存的 .als、片段试听或工程互转 | [第 18 篇 · Live 编排离线处理](18-Ableton%20Live%20编排离线处理.md)。先 summary，再按 track、clip、note 查询。无需实时扩展。als.notes、als.markers、als.preview 或 transfer | 先用 live_arrangement_check.py 自检。新文件回读后核对缺失媒体。设备和最终混音交给 Live |
 | 当前打开的 REAPER 工程、未保存的调音台和效果器 | [第 20 篇 · REAPER 实时控制](20-REAPER实时控制.md)。用 `--daw-mcp` 的 `host_status` 查 REAPER，`reaper_live_read` 确认工程和目标。只在明确要求时修改。 |
+| REAPER 已保存工程的编曲工具 | [第 16 篇 C、D](16-REAPER%20渲染与%20Cubase%20Pattern.md#reaper-arrangement)。检查 tools/list，编曲版可用 reaper_create、reaper_tracks、reaper_clips、reaper_markers、reaper_events 和 reaper_fx。 | 用 reaper_gaps 查限制。改动写新副本，重新查询编号。 |
 | REAPER 新建工程、写音符、CC、混音、自动化、插件 | [第 16 篇 C、D](16-REAPER%20渲染与%20Cubase%20Pattern.md)。先运行 reaper_quickstart.py。纯文件用 reaper.create、summary、query、apply、reaper.events。装载和调参用 reaper.fx。 | 修改只写新副本，MIDI 是源片段 tick，包络用工程秒。改插件要重载核对并试听。 |
 | 已保存的 REAPER 工程要导出立体声 WAV | [第 16 篇 A](16-REAPER%20渲染与%20Cubase%20Pattern.md)。CLI `reaper.render` 或 MCP `reaper_render`。先 check，核对新路径、来源、时间范围和工程哈希，再 render。允许空 EXTENSIONS 和 OSARA 默认的两条未绑定监听记录。遇到未知块按第 16 篇 A 排查，切勿删块。需要已安装的 REAPER。 | 核对 verification、实际帧数和首尾听感。独立进程只看保存版。 |
 | Cubase 鼓轨、MIDI 轨或乐器轨有 Pattern | [第 16 篇 B](16-REAPER%20渲染与%20Cubase%20Pattern.md)。先看 summary.counts.pattern 和 query 的 kind=pattern，再查 midi_parts。 | 只能读片段位置，不能把 Pattern 算成已展开音符。迁徙检查 patterns_skipped。如需完整演奏，用工程副本转 MIDI 后重查。 |

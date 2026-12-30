@@ -341,6 +341,9 @@ def execute(q):
     if op=='reaper.create':
         from reaper_project import create as create_rpp
         return dict(version=VERSION,result=create_rpp(q))
+    if op in ('reaper.tracks','reaper.clips','reaper.markers'):
+        from reaper_arrange import execute as arrange_rpp
+        return dict(version=VERSION,**arrange_rpp(q))
     if op=='reaper.events':
         from reaper_project import execute as edit_rpp
         return edit_rpp(Path(q['source']),q,VERSION)

@@ -1,4 +1,4 @@
-"""Explicit CLI-only offline FX jobs. Run a single insert in an empty, separate REAPER.
+"""Explicit offline FX jobs. Run a single insert in an empty, separate REAPER.
 Never open the user's project in the helper. Splice back only the requested VST
 chunk or the one newly created slot after a second REAPER has verified it.
 """
@@ -10,6 +10,7 @@ import sys
 import tempfile
 
 from reaper_render import executable, prepare_profile
+from reaper_layout import replace_field
 from reaper_project import Document, destination, local_rpp, publish, read_project, sha, val
 from mcp_mixdown import need, digest
 
@@ -170,18 +171,53 @@ def listing(info,q,key):
                 next_offset=offset+limit if offset+limit<len(found) else None)
 
 
+def plain_slot(doc,rid,expect):
+    need(isinstance(rid,str) and rid in doc.fx,'Use a current FX ID')
+    row=doc.idx.rows[rid]
+    need(row.values['name']==expect,'FX slot name changed. Query again.')
+    chain,a,z,fx=doc.fx[rid]
+    slots=[v for v in doc.fx.values() if v[0] is chain]
+    need(len(slots)==len(chain.fields[b'BYPASS'])==len(chain.children) and
+         all(v[3] is c and c.name in (b'VST',b'JS',b'AU',b'CLAP') for v,c in zip(slots,chain.children)),
+         'Only plain FX chains without parameter envelopes, links or containers can be rearranged')
+    need(not any(k.startswith((b'PARM',b'PLINK',b'PARALLEL',b'PROGRAMENV')) for k in chain.fields),
+         'Keep linked, automated or parallel FX in REAPER')
+    return chain,a,z,fx
+
+
+def delete_slot(doc,rid,source,dest,signature):
+    chain,a,z,_=doc.fx[rid]
+    row=doc.idx.rows[rid]
+    patches=[(a,z+1,b'')]
+    for field,base in ((b'LASTSEL',0),(b'SHOW',1)):
+        for i in chain.fields.get(field,[]):
+            selected=int(doc.lines[i].split()[1])
+            if selected>=row.values['slot']+base and selected>0:
+                patches.append((i,i+1,replace_field(doc.lines[i],1,selected-1)))
+    raw=doc.patch(patches)
+    check=Document(raw)
+    def remaining(d,skip=None):
+        return [(d.idx.rows[k].track,b''.join(d.lines[b:e+1]))
+                for k,(_,b,e,_) in d.fx.items() if k!=skip]
+    need(remaining(check)==remaining(doc,rid),'Unexpected change in remaining FX')
+    return dict(source_sha256=signature,result=dict(**publish(dest,raw,source,signature),
+                removed=rid,name=row.values['name'],verified=True,requery_ids=True,live_host=False))
+
+
 def execute(q):
     action=q.get('action')
     read={'offset','limit','search'}
     src={'source','source_sha256'}
     extra={'catalog':read,'parameters':read|src|{'fx_id'},'add':src|{'track','name','destination'},
+           'delete':src|{'fx_id','destination','expect'},
+           'replace':src|{'fx_id','destination','expect','name'},
            'set':src|{'fx_id','changes','destination'}}
     need(action in extra and q.keys()<=extra[action]|{'op','action','trusted','timeout_seconds'},
-         'Choose catalog, parameters, add or set with documented fields')
+         'Choose a supported saved FX operation with documented fields')
     need(q.get('trusted') is True,'Confirm trusted plug-ins and project before starting an isolated REAPER job')
     timeout=val(q.get('timeout_seconds',45),5,300,True)
     exe=executable()
-    need(exe,'REAPER not found. Use a local installation or QQ_DADDY_REAPER.')
+    need(exe or action in ('delete','replace'),'REAPER not found. Use a local installation or QQ_DADDY_REAPER.')
     if action=='catalog':
         return listing(slot_job(exe,action,None,None,[],timeout)[0],q,'plugins')
     source=local_rpp(q.get('source'))
@@ -190,20 +226,30 @@ def execute(q):
     need(q.get('source_sha256')==signature,'Read the current RPP first')
     doc=Document(raw)
     rid=q.get('fx_id')
+    if action!='parameters':
+        dest=destination(q.get('destination'))
+        need(dest.parent==source.parent,'Keep FX copies beside their source to preserve relative paths')
+    if action in ('delete','replace'):
+        _,start,last,_=plain_slot(doc,rid,q.get('expect'))
+        if action=='delete':
+            return delete_slot(doc,rid,source,dest,signature)
+        need(exe,'Install REAPER to load the replacement plug-in')
+        need(doc.idx.rows[rid].values.get('offline')==0,'Check offline FX before replacing')
     state=None
     changes=[]
+    if action in ('add','replace'):
+        name=q.get('name')
+        need(isinstance(name,str) and name.startswith(('VST: ','VSTi: ','VST3: ','VST3i: ')),'Use the exact catalog name')
     if action=='add':
         track=q.get('track')
         need(track in doc.track_ids,'Select track-N from query')
         t=doc.track_ids[track]
-        name=q.get('name')
-        need(isinstance(name,str) and name.startswith(('VST: ','VSTi: ','VST3: ','VST3i: ')),'Use the exact catalog name')
         chains=t.find(b'FXCHAIN')
         need(len(chains)<=1 and not any(g['id']==track and 'FX' in g['reason'] for g in doc.idx.gaps),
              'Check FX chain structure')
         n=sum(r.track==track and r.kind=='fx' for r in doc.idx.rows.values())
         rid=track+'/fx'+str(n)
-    else:
+    elif action!='replace':
         state=vst_state(doc,rid)
         name=doc.idx.rows[rid].values['name']
         if action=='set':
@@ -213,15 +259,17 @@ def execute(q):
                 need(isinstance(x,dict) and set(x)=={'index','name','expect','value'},'Check parameter fields')
                 changes.append((val(x['index'],0,65535,True),x['name'],val(x['expect'],0,1),val(x['value'],0,1)))
             need(len({x[0] for x in changes})==len(changes),'Repeated parameter')
-    if action!='parameters':
-        dest=destination(q.get('destination'))
-        need(dest.parent==source.parent,'Keep FX copies beside their source to preserve relative paths')
-    before,saved=slot_job(exe,action,name,state,changes,timeout)
+    before,saved=slot_job(exe,'add' if action=='replace' else action,name,state,changes,timeout)
     if action=='parameters':
         need(digest(source)==signature,'Source changed during query')
         return listing(dict(before,source_sha256=signature,fx_id=rid),q,'parameters')
     generated=vst_state(saved,'track-1/fx0')
-    if action=='add':
+    if action=='replace':
+        # Keep the slot's bypass state. Discard only the old plug-in and its private metadata.
+        _,a,z,_=saved.fx['track-1/fx0']
+        start,stop=start+1,last+1
+        new=b''.join(saved.lines[a+1:z+1])
+    elif action=='add':
         chain,a,z,b=saved.fx['track-1/fx0']
         if chains:
             start=stop=chains[0].end
@@ -237,6 +285,8 @@ def execute(q):
     check=Document(output)
     state=vst_state(check,rid)
     need(state.splitlines()==generated.splitlines(),'FX splice did not survive readback')
+    if action=='replace':
+        need(check.idx.rows[rid].values['bypass']==doc.idx.rows[rid].values['bypass'],'FX bypass changed')
     for key in doc.fx:
         if key!=rid:need(doc.idx.rows[key].values==check.idx.rows[key].values,'Another FX changed')
     after,_=slot_job(exe,'parameters',name,state,[],timeout)

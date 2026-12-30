@@ -1,5 +1,6 @@
-"""Saved-project tools. Only explicit reaper_render/render starts a separate native renderer."""
+"""Saved-project tools. Isolated REAPER jobs require explicit trust."""
 from pathlib import Path
+import mcp_reaper_saved
 
 from native_session_read import FORMATS as NATIVE_SESSIONS
 READ_ONLY={'.bwproject'}
@@ -47,10 +48,10 @@ TOOLS = {t['name']:t for t in [
               anchors=dict(type='array',minItems=2,items=dict(type='object',properties=dict(beat=dict(type='number'),seconds=dict(type='number')),required=['beat','seconds'])),
               meters=dict(type='array',minItems=1,items=dict(type='object',properties=dict(tick=dict(type='integer'),numerator=dict(type='integer'),denominator=dict(type='integer')),required=['tick','numerator','denominator']))),
          ['source','destination','source_sha256'],True),
-    tool('project_query','Read IDs, values and writable fields. ALS: Arrangement track, clip, note, marker, tempo, automation. Use offline CLI als.notes, als.markers and als.preview. RPP: track, clip, note, cc, pitch_bend, automation_lane, automation, fx. MIDI uses source ticks and 1-based channels. For .song use kind=clip then note, or track (muted boolean), tempo (bpm), audio (start_beats, length_beats, fade_in_seconds, fade_out_seconds). content_start and length are clip-local beats, velocity 0..1. CPR/NPR: kind=pattern for read-only placements, never step notes. Also kind=audio, marker, arranger_section or arranger_chain, 480 PPQ. For point marker add, update or delete use the offline CLI edit_markers. Follow next_offset. FLP kinds: note, channel, playlist_item, tempo. Use selected_arrangement and file PPQ. Logic kinds: track, region, note, tempo, audio_region, cc, pitch_bend. 960 PPQ. d109 also reports program, meter. Control events are read-only. Check editable_notes before editing a region. Use kind=au for read-only AU metadata, no automatic VST3 mapping.',
+    tool('project_query','Read IDs, values and writable fields. ALS: Arrangement track, clip, note, marker, tempo, automation. Use offline CLI als.notes, als.markers and als.preview. RPP: track (depth, folder_delta, color, volume_groups), clip, note, cc, pitch_bend, automation_lane, automation, fx, marker, region. MIDI uses source ticks and 1-based channels. For .song use kind=clip then note, or track (muted boolean), tempo (bpm), audio (start_beats, length_beats, fade_in_seconds, fade_out_seconds). content_start and length are clip-local beats, velocity 0..1. CPR/NPR: kind=pattern for read-only placements, never step notes. Also kind=audio, marker, arranger_section or arranger_chain, 480 PPQ. For point marker add, update or delete use the offline CLI edit_markers. Follow next_offset. FLP kinds: note, channel, playlist_item, tempo. Use selected_arrangement and file PPQ. Logic kinds: track, region, note, tempo, audio_region, cc, pitch_bend. 960 PPQ. d109 also reports program, meter. Control events are read-only. Check editable_notes before editing a region. Use kind=au for read-only AU metadata, no automatic VST3 mapping.',
          dict(source=PATH,track=TEXT,id=TEXT,kind=TEXT,parameter=TEXT,limit=dict(type='integer',minimum=1,maximum=100),
               offset=dict(type='integer',minimum=0,maximum=1000000000)),['source']),
-    tool('project_apply_copy','For RPP query exact IDs first. Track volume is linear gain, pan is -1..1, automation times are seconds. Use CLI reaper.events for insertion/deletion. For CPR/NPR names use project_rename_tracks. Edit writable fields in a NEW same-format project. For Logic use a new .logicx directory. Supply source_sha256 '
+    tool('project_apply_copy','For RPP query exact IDs first. Track volume is linear gain, pan is -1..1, automation times are seconds. Use reaper_events to insert/delete notes or automation, reaper_clips for whole items. For CPR/NPR names use project_rename_tracks. Edit writable fields in a NEW same-format project. For Logic use a new .logicx directory. Supply source_sha256 '
          'and previous values from project_query. SONG: use only the writable fields on the returned IDs. Keep the copy next to the original for relative WAV references. No editing the running DAW or replacing an existing file.',
          dict(source=PATH,destination=PATH,source_sha256=dict(type='string',pattern='^[a-fA-F0-9]{64}$'),
               changes=dict(type='array',items=CHANGE,minItems=1,maxItems=2048)),
@@ -73,6 +74,8 @@ def array_of(fields,limit,minimum=1):
 _SAVED_EDITS={'project_restore_midi_cc':'restore_midi_cc','project_midi_parts':'midi_parts','project_edit_midi_parts':'edit_midi_parts',
               'project_track_tree':'track_tree','project_rename_tracks':'rename_tracks','project_add_cc':'add_cc'}
 _COPY=dict(source=PATH,destination=PATH,source_sha256=dict(type='string',pattern='^[0-9a-f]{64}$'))
+RPP_TOOLS=mcp_reaper_saved.tools(tool,_COPY,CHANGE)
+TOOLS.update(RPP_TOOLS)
 _CC=dict(type='object',properties=dict(start_tick=dict(type='number',minimum=0,maximum=1e12),
     controller=dict(type='integer',minimum=0,maximum=127),value=dict(type='integer',minimum=0,maximum=127),
     channel=dict(type='integer',minimum=1,maximum=16,default=1)),
@@ -163,6 +166,8 @@ def execute(name,args):
     schema=TOOLS[name]['inputSchema']
     if set(args)-schema['properties'].keys() or set(schema['required'])-args.keys():
         raise ValueError('Missing or unexpected argument')
+    if name in RPP_TOOLS:
+        return mcp_reaper_saved.execute(name,args)
     if name=='reaper_render':
         return project_api.execute(dict(op='reaper.render',**args))
     if name=='project_diagnose':
@@ -245,7 +250,7 @@ def execute(name,args):
             dict(suffix=ext,format=display,access='read_only' if ext in READ_ONLY else 'mapped_copy')
             for ext,display in FORMATS.items()]+[dict(suffix='.ptx',format='Pro Tools 12',access='read_only')],
             pro_tools='ptx_inspect for native audio timeline; transfer_project writes other formats. Use transfer_project format ptx for experimental new audio sessions. Include Audio Files. No in-place edit.',
-            reaper='Saved RPP. Use project_query then project_apply_copy for supported fields. For creation, MIDI/automation insert/delete or isolated plug-in jobs use CLI reaper.create, reaper.events or reaper.fx. reaper_render needs REAPER.',
+            reaper='Saved RPP. Use project_query then project_apply_copy for supported fields. Use reaper_gaps for limitations, reaper_create to start, reaper_tracks for folders and order, reaper_clips for items, reaper_markers for points and regions, reaper_events for MIDI or envelopes, reaper_fx for plug-ins, reaper_render for audio.',
             studio_one='For .song query clip/note, track, audio and tempo. Edit eligible notes, track mute, simple beat-based events, fades in seconds and fixed MIDI tempo via project_apply_copy. Replace a whole simple part with CLI song.replace_notes. Recheck in Studio One or Fender Studio Pro.',
             fl_studio='fl_create for new FLP, transfer_project format flp for migration. FL 20.8.4 trial, keep WAV files.',
             exchange='Use .dawproject for DAWproject exports. No native access is implied by exchange support.')
