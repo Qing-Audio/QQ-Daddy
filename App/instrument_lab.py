@@ -1,7 +1,6 @@
 """Discover, load, verify and audition instruments outside a live project."""
 import re
 import hashlib
-import json
 from pathlib import Path
 import tempfile
 import wave
@@ -9,7 +8,7 @@ import fm8_voice
 import instrument_catalog as cat
 import instrument_api as api
 from native_events import need
-from plugin_state import cid,parse_preset,MAX_STATE
+from plugin_state import parse_preset,MAX_STATE
 
 
 def page(rows,q):
@@ -20,7 +19,7 @@ def page(rows,q):
 
 def discover(q):
     rows=cat.inventory()
-    result=dict(scope='installed_VST3',sources=['Steinberg VST3 cache','moduleinfo.json'],
+    result=dict(scope='installed_VST3',sources=['Steinberg VST3 cache','moduleinfo.json','REAPER VST3 cache'],
                 offline=dict(metadata='available',instantiate='unverified',parameters='unverified',
                              presets='use instrument_presets',load='unverified',render='unverified'),
                 live=dict(scope='not_connected',parameters='unverified',private_state='unsupported',
@@ -82,7 +81,12 @@ def probe_info(q):
 
 
 def presets(q):
-    rows=cat.inventory()
+    role=q.get('role','instrument')
+    need(role=='instrument' or not (q.get('programs') or q.get('origin')=='program'),
+         'Public program lookup requires the instrument role')
+    rows=cat.inventory() if role=='instrument' else cat.inventory(include_effects=True)
+    if role=='effect':
+        rows=[row for row in rows if not cat.is_instrument(row)]
     results,bad=cat.search(rows,q) if q.get('origin')!='program' else ([],0)
     if q.get('programs') or q.get('origin')=='program':
         need(q.get('cid'),'Choose a CID before instantiating an instrument for program discovery')
@@ -91,7 +95,8 @@ def presets(q):
             data,_=probe(Path(temp)/'programs',info)
             results.extend(r for r in programs(info,data) if cat.matches(r,q))
     return dict(**page(results,q),skipped_invalid=bad,scope='local_files_and_requested_programs',
-                note='File labels and embedded names may differ. Pass preset_id to instrument_load for independent verification.')
+                note='File labels and embedded names may differ. Use instrument_load to verify instruments. '
+                     'For REAPER check the exact catalog name and use reaper_preview or reaper_fx with a .vstpreset ID.')
 
 
 def state_key(state):

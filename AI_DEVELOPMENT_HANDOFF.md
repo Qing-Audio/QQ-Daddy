@@ -1,5 +1,64 @@
 # QQ Daddy · 开发交接 / Development handoff
 
+## 未发布 · 单个 REAPER 插件验证 / Unreleased REAPER plug-in checks
+
+- VST3 多组件插件沿用 REAPER 的扫描缓存和单插槽流程。显示目录时核对完整名称，渲染前用组件编号和类 ID 识别外壳。只给这些组件留出初始化和参数更新的时间。保存后检查指定参数、同一输入与干声的差异，以及重开前后的音频。无需厂商名单或私有库。
+- 在纯调参验证中，未编辑参数的三位小数读数差别须同时核对标识、显示文本、状态和完全相同的音频。沿用既有两次试听，不以近似静音替代零差值。报告保留 `rounded_readback` 证据。
+
+- 原有 `instrument_probe` 通过独立的 VST3 宿主检查初始实例。REAPER 的 `reaper_preview` 和 `reaper.preview` 新增 `action=probe`，复用 REAPER 单插槽加载、预设校验、选段和电平测量。仅验证一个明确选择的可信插件。选择指定预设失败时不渲染默认音色，不记录品牌或插件名单。
+- 用 `python -B packaging/check_reaper_preview.py` 复测，附加 `--host <REAPER 可执行文件>` 验证实际插槽和声音。检查无有效输入、静音、原样通过、参数过期、错配预设、重开、音频释放。手动抽查标准 VST3 预设时分别核实状态、单轨信号和听感。采样缺失、随机起音和外部路由都需要单独判断。回退时可沿用常规 `check` 与 `render`。
+
+Use the existing preview entry point for an explicit trusted probe. Each result covers the requested input and settings only. An isolated instrument uses MIDI, an effect uses WAV input and a dry comparison. Compare the saved and resaved states using the same input. Ordinary previews never trigger a probe.
+
+## 未发布 · REAPER JSFX / Unreleased REAPER JSFX
+
+- 已保存工程用 `reaper_fx` 和 `reaper_preview`。菜单显示名称可能相同，工程中的 JS 插槽和预设库按 Effects 相对路径识别。查询复用宿主目录。加载时只把指定脚本和本地文本依赖放进临时配置，重开核对脚本标识和参数。个人预设、原始库和工程均保留。
+- `python -B packaging/check_reaper_preview.py` 覆盖已导入预设、脚本错配和缺少依赖。加 `--host <REAPER 可执行文件>` 可在隔离配置验证自建脚本、导入函数、四分之一增益预设和另存重开。实测 Windows REAPER 7.86。依赖额外采样、动态文件或特殊路由的脚本须另验。回退时用原工程和改动前的程序。
+
+JSFX reuse the saved-project FX and preview tools. Resolve names to Effects-relative identifiers. Verify the selected preset on a real input track. The optional host test checks gain and compares the temporary audition with the reopened project. Standalone MIDI previews still require a VST instrument.
+
+## 未发布 · REAPER 预设库 / Unreleased REAPER preset libraries
+
+- 原先可选标准 .vstpreset 和单插槽 .RfxChain，但找不到已经导入 REAPER 的记录。现在用 `reaper_fx` 的 `presets` 按准确的插件名查询。优先读取对应的用户预设文件，缺失时查找随插件提供的库。指定 `preset` 时仅读该 .rpl。普通 VST 和 VST3 插槽按插件标识校验。JSFX 的区别见上节。
+- `preset_id` 绑定插件、来源、文件指纹和记录位置。查询不会逐个切换音色。使用时校验 VST 标识，把选中的一条写到独立配置，核对宿主实际使用的文件、选择位置与名称。另存时更新插槽外的 PRESETNAME，重开后核对公开参数。ReaEQ 切到 11 段预设会改变参数数量，因此应在应用预设之后取参数数量。
+- 运行 `python -B packaging/check_reaper_preview.py`，加 `--host <REAPER 可执行文件>` 可实测安装目录附带的 ReaEQ 库。覆盖同名、文件变化、损坏数据、插件不匹配、试听和另存重开。Windows REAPER 7.86 实测。macOS、其他命名方式及第三方库需另验。回退时保留源工程、还原上版源码。没有向用户配置写入预设。
+
+Use the exact REAPER catalog name to look up one VST plug-in’s user presets or an external .rpl library. Only the chosen entry is staged in a disposable profile. Check the host selection and read back the parameter layout after switching presets. The optional native test uses the bundled ReaEQ library on Windows. Keep the original RPP for rollback.
+
+## 未发布 · REAPER 预设查询与采样加载 / Unreleased REAPER preset lookup and sample loading
+
+- 复现方式是安装已由 REAPER 扫描、没有 Steinberg 缓存或 `moduleinfo.json` 的 VST3，放入匹配的标准预设。旧版 `instrument_presets` 缺少对应类标识，按文件路径可加载，按名称查不到。现在共享目录按需读取 REAPER 的 `[vstcache]`，交叉核对标准目录中的唯一模块和类标识。保留原有元数据优先级，跳过缺失和歧义匹配。用 `reaper_fx` 的 `catalog` 确认名称。查询默认只列音源，传 `role=effect` 或 `all` 可查效果器文件。不创建持久索引。
+- 后台实例一打开工程就开始渲染，采样乐器可能来不及出声。临时工程使用 REAPER 原生的 `RENDER_DELAY` 设置，默认给识别到的乐器留 5 秒。预卷仍按工程时间裁剪。极弱的音源试听保留听审，返回 `usable=false`。等待时间不能证明采样齐全。
+- 运行 `python -B packaging/check_reaper_preview.py`，加 `--host <REAPER 可执行文件>` 可进行隔离实测。另跑 `check_reaper_extensions.py` 与 `check_reaper_patterns.py`。Windows REAPER 7.86 实测标准预设查询、试听、另存和重开，采样鼓组从静音恢复正常输出。其他版本、macOS 和每个预设的声音均须另验。排查时可用 `render_delay=0` 对照，回退时恢复本次改动前的源码和原工程。
+
+For installed VST3 modules missing from Steinberg and module metadata, match the class and unique filename against REAPER’s existing scan. Verify host names before use. Test missing files, ambiguous names and conflicts with primary metadata. A successful load can still render silence or noise while a sampler starts. Use the native render delay on the disposable copy and audition the result. Compare with zero delay for diagnosis. Windows REAPER 7.86 was tested with selected presets. Retain the original project and previous source revision for rollback.
+
+## 未发布 · REAPER 定位与试听 / Unreleased REAPER location and previews
+
+- 在有同名轨道的 RPP 中重排轨道，旧编号可能指向另一条轨道。用 1.5.44 的总输出渲染试听一个音源，伴奏和同轨录音可能掩盖音源静音。给合成工程的 MIDI 轨加一段 WAV 即可复现。只移除后续效果器仍会保留这段录音。
+- 按新文件指纹和原生 GUID 定位轨道和片段。复用 `instrument_presets`、`reaper_fx`、离线渲染和内存试听。在临时副本中选择输入、监听范围和参数。音源模式只保留 MIDI，干声模式只保留 WAV。等响度只调整播放副本。选定后另存工程，重开核对。见[第 16 篇 E](Manuals/16-REAPER%20渲染与%20Cubase%20Pattern.md#reaper-preview)。
+- 运行 `python -B packaging/check_reaper_preview.py`，加 `--host <REAPER 可执行文件>` 进行真实渲染。检查过期指纹、同名和重复标识、预设不匹配、超时清理、静音不交付和原文件保护。Windows x64、REAPER 7.86 上实测 ReaSynth、单插槽 RfxChain 读回、文件夹增益和带伴奏的 A/B。另存后重新渲染的合成示例与所选试听逐样本一致。
+- 单听只有接收信号的轨道会移除接收，旧的工程完整性检查因缺少片段而中止。允许有明确结束时间的临时试听继续渲染，实际静音时不交付 WAV，提示用 `bus` 听接收与文件夹。主输出导出的校验保持不变。新增返回轨回归用例，另用合成音频验证了嵌套文件夹、并行发送、重排与 ReaComp 侧链。
+- 在 Windows REAPER 上抽测标准 VST3 音源和效果器。使用同一输入对比初始状态、临时预设和另存重开的输出。调制效果可能在同一设置下产生不同波形。宿主接受加载请求不能代替参数回读和试听。小节换算只适用于固定速度和拍号。私有库、其他路由和 macOS 仍需单独验证。回退时使用保留的原工程，恢复上一版源码及说明。
+
+Track numbers can change after reordering. Resolve native GUIDs against the new file first. A full mix or same-track recording can hide a silent instrument. Test separate MIDI and WAV paths with `packaging/check_reaper_preview.py`, optionally adding `--host` for isolated renders. The stock ReaSynth example matched the chosen preview after saving and reopening on Windows REAPER 7.86. A bounded preview of a return can have no local items. Use bus mode to retain receives. Tests include nested sends, sidechain compression and selected VST3 instruments and effects. Modulated effects can vary across renders. Other plug-ins, routing configurations and macOS need separate checks. Keep the source RPP for rollback.
+
+## 未发布 · REAPER 编曲 / Unreleased REAPER arrangement editing
+
+- 在 1.5.44 尝试向已有 RPP 的空轨添加新片段、按顺序插入文件夹或直接从 MCP 创建工程时，缺少对应入口。现有事件编辑要求已有片段，单改位置不能复制整段。新增工具列表和请求示例见[第 16 篇 C](Manuals/16-REAPER%20渲染与%20Cubase%20Pattern.md#reaper-arrangement)。
+- 文件编辑和 MCP 共用工程读写。所有修改都写到新文件，操作前核对指纹，操作后重新查询轨道与片段 ID。重排时按旧轨索引更新 AUXRECV，保留非目标数据。复制时给单 Take 重新分配标识，避免编辑新片段连带修改原件。时间按工程秒与源片段 tick 区分。
+- 运行 `python -B packaging/check_reaper_arrangement.py`。加 `--host <REAPER 可执行文件>` 可在独立配置中实测。合成工程在 Windows x64、REAPER 7.86 核对了分组、颜色、发送、音符、CC、弯音、重叠区域、中文名称及 ReaSynth、ReaEQ、ReaComp。另跑原有编辑、扩展渲染、Pattern 和实时桥接测试。未测 Mac、所有第三方插件或复杂路由。需要回退时保留原工程，恢复上一个源码版本和配套说明。
+
+The CLI and MCP use the same saved-file writers. Run `packaging/check_reaper_arrangement.py` without a host for file tests or with `--host` for an isolated REAPER readback and stock plug-in tests. Windows REAPER 7.86 was exercised. macOS, third-party plug-ins and complex routing need separate validation. The original RPP remains available for rollback.
+
+## 未发布 · REAPER 离线渲染 / Unreleased REAPER render fix
+
+- 在 Windows x64、REAPER 7.86 上，给同一合成工程加两条 OSARA 默认空监听。1.5.44 预检通过，独立配置缺少对应扩展，载入提示使渲染超时。提高超时无法解决。SWS 2.14 简单快照在旧版预检被拒绝，直接交给缺少 SWS 的宿主也会卡住。
+- 先按记录内容识别默认空监听、简单轨道快照和显示数据。其他结构优先保留，复制本机已安装的扩展到临时配置，核对宿主回存记录。加载失败时尝试隔离副本。比较开关默认关闭。两版不同则保留带扩展版。见[第 16 篇](Manuals/16-REAPER%20渲染与%20Cubase%20Pattern.md#reaper-extensions)。
+- 运行 `python -B packaging/check_reaper_extensions.py --output <新目录>`。可加 `--host <REAPER 可执行文件>` 实测，或加 `--cli <匹配的构建>` 改测安装包。测试包括改名、混合记录、加载失败、不同音频、源文件变化和空输出。另用真实 SWS 发送快照、OSARA 默认监听与缺失扩展做合成工程验证。未验证 Mac 或所有第三方扩展。回退到 1.5.44 时，对含扩展的工程改用原生导出。
+
+On Windows with REAPER 7.86, the original isolated renderer stalled on a load warning. The new renderer identifies inactive data by content, tries other records with installed extensions and falls back to an isolated mix if needed. Sample comparison is optional. Tests cover renamed records and simulated differences. Mac and other third-party extension behavior remain unverified. Use native export for affected projects if reverting to 1.5.44.
+
 ## 1.5.54 Stable · 2026-12-30
 
 [Mac 自动验证](https://github.com/Qing-Audio/QQ-Daddy/actions/runs/52721360471)完成了两版安装、从 1.5.44 升级、CLI、VST3 和 AU 核对。Intel 代码通过 Rosetta 运行。此版本尚未在 Intel 真机上验证，Mac 的 Cubase、Nuendo 与 Logic Pro 首扫、重开和回放待实测。

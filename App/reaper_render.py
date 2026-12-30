@@ -6,20 +6,33 @@ to the temporary job. Only a decoded, validated stereo WAV is published.
 import hashlib
 import math
 import os
-import re
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from contextlib import ExitStack
 
 from mcp_mixdown import digest, local, need, stamp
 from portable_projects import limited
+from reaper_render_extensions import ExtensionBlock, REFERENCE_SCRIPT, prepare_extensions, wait_for_render
 
 RATES = (44100, 48000, 88200, 96000, 176400, 192000)
 FX = {'VST', 'AU', 'JS', 'CLAP', 'DX', 'VIDEO_EFFECT'}
-CACHE = ('reaper-vstplugins64.ini', 'reaper-vstplugins.ini', 'reaper-auplugins64.ini',
+SHELLS = ('reaper-vstshells64.ini', 'reaper-vstshells.ini')
+CACHE = ('reaper-vstplugins64.ini', 'reaper-vstplugins.ini', *SHELLS, 'reaper-auplugins64.ini',
          'reaper-auplugins.ini', 'reaper-clap-win64.ini', 'reaper-clap-macos.ini')
+DELAY_RENDER = 16 << 16  # RENDER_SETTINGS bit for REAPER's native sample-load delay
+
+
+def render_delay(q, timeout, instrument):
+    # Keep at least five seconds of the existing timeout for startup and rendering.
+    default = min(5, timeout - 5) if instrument else 0
+    value = q.get('render_delay', default)
+    need(type(value) is int and 0 <= value <= 60 and value < timeout,
+         'Use a render_delay of 0 to 60 whole seconds, below timeout_seconds')
+    return value
 
 
 def executable():
@@ -108,45 +121,7 @@ def file_ref(arg, parent):
     return path, tail
 
 
-# Only the exact inactive pair observed in saved OSARA projects is covered.
-# Do not interpret active watchers, other extensions or their private data.
-_DEFAULT_WATCHER = 'WATCHER NONE TYPE 0 FOLLOW 0 LEVEL 0 HOLD 0 NOTIFY 1 1'.split()
-
-
-def _extension_block(source, lines):
-    """Consume one top-level EXTENSIONS, retaining its lines in the render copy."""
-    def token():
-        for raw in source:
-            line = raw.removesuffix('\r')
-            lines.append(line)
-            text = line.strip(' \t')
-            if text:
-                need(len(text) <= 1024 and re.fullmatch(r'[ -~\t]+', text),
-                     'Unsupported EXTENSIONS data in RPP')
-                return text
-        raise ValueError('Unclosed EXTENSIONS block in RPP')
-
-    def unexpected(text, context):
-        tag = text.split()[0]
-        label = tag if re.fullmatch(r'<?[A-Za-z][A-Za-z0-9_]{0,63}', tag) else 'unknown record'
-        raise ValueError(f'Unsupported {context} entry in RPP: {label}. Keep the original project and render in REAPER.')
-
-    first = token()
-    if first == '>':
-        return 'empty'
-    if first != '<OSARA_PEAKWATCHER':
-        unexpected(first, 'EXTENSIONS')
-    for _ in range(2):
-        need(token().split() == _DEFAULT_WATCHER,
-             'Unsupported OSARA_PEAKWATCHER in RPP. Expected two default WATCHER NONE entries. Keep OSARA enabled and render in REAPER.')
-    for context in ('OSARA_PEAKWATCHER', 'EXTENSIONS'):
-        end = token()
-        if end != '>':
-            unexpected(end, context)
-    return 'osara_peakwatcher_default'
-
-
-def inspect_rpp(raw, parent):
+def inspect_rpp(raw, parent, *, extensions=None, allow_itemless=False):
     # Preserve track, envelope, routing and FX chunks. Never inherit a saved
     # destination, wildcard, secondary output format, stem or normalise option.
     lines, stack, files, plugins, missing = [], [], {}, set(), set()
@@ -154,9 +129,11 @@ def inspect_rpp(raw, parent):
     end = 0.
     item = None
     closed = False
+    instrument = False
+    scripts = set()
     data = raw.decode('utf-8-sig')
     need('\x00' not in data and '\r' not in data.replace('\r\n',''),'Invalid RPP text')
-    extension = None
+    extension = extensions if extensions is not None else ExtensionBlock()
     source = iter(data.split('\n'))
     for line in source:
         line = line.rstrip('\r')
@@ -171,12 +148,13 @@ def inspect_rpp(raw, parent):
             need(name and (level or name=='REAPER_PROJECT'), 'Expected a single REAPER project')
             tag = name.upper()
             if tag == 'EXTENSIONS':
-                need(level==1 and extension is None and line.strip(' \t')=='<EXTENSIONS',
+                need(level==1 and extension.index is None and line.strip(' \t')=='<EXTENSIONS',
                      'Expected a single top-level EXTENSIONS block without arguments in RPP')
-                lines.append(line)
-                extension = _extension_block(source, lines)
+                extension.read(source, line, len(lines))
+                if not extension.names:
+                    lines.extend(extension.lines)
                 continue
-            need(tag != 'OSARA_PEAKWATCHER', 'OSARA_PEAKWATCHER must be inside EXTENSIONS in RPP')
+            need(tag not in ('OSARA_PEAKWATCHER','SWSSNAPSHOT'), f'{tag} must be inside EXTENSIONS in RPP')
             # RENDER_QUEUE must be rejected before the generic RENDER* filter.
             if tag in ('RENDER_QUEUE','REAPER_PROJECT_QUEUE','REAPER_PROJECT_BAY'):
                 raise ValueError(f'Unsupported {tag} block in RPP. Use a standalone project without a queue or project bay.')
@@ -193,6 +171,11 @@ def inspect_rpp(raw, parent):
                 item = {}
             if name in FX:
                 plugins.add(name)
+                if name == 'JS':
+                    from reaper_jsfx import script_id
+                    scripts.add(script_id(line))
+                if arg.lstrip('"\'`').startswith(('VSTi: ', 'VST3i: ', 'AUi: ', 'CLAPi: ', 'DXi: ')):
+                    instrument = True
         elif key=='>':
             need(level and not arg,'Malformed RPP block close')
             name = stack.pop()
@@ -210,7 +193,7 @@ def inspect_rpp(raw, parent):
             raise ValueError('Expected a REAPER project header')
         elif skip:
             continue
-        elif key.upper() in ('EXTENSIONS','OSARA_PEAKWATCHER','RENDER_QUEUE','REAPER_PROJECT_QUEUE','REAPER_PROJECT_BAY'):
+        elif key.upper() in ('EXTENSIONS','OSARA_PEAKWATCHER','SWSSNAPSHOT','RENDER_QUEUE','REAPER_PROJECT_QUEUE','REAPER_PROJECT_BAY'):
             raise ValueError(f'Unsupported or malformed {key.upper()} entry in RPP')
         elif level==1 and key.upper().startswith('RENDER'):
             continue
@@ -230,19 +213,24 @@ def inspect_rpp(raw, parent):
             need(math.isfinite(value),'Invalid RPP position')
             item[key] = value
         lines.append(line)
-    need(closed and not stack and tracks and items and math.isfinite(end), 'Missing tracks/items or incomplete RPP')
-    meta = dict(tracks=tracks,items=items,project_rate=rate,item_end=end)
-    if extension is not None:
-        meta['extension_block'] = extension
+    need(closed and not stack and tracks and (items or allow_itemless) and math.isfinite(end),
+         'Missing tracks/items or incomplete RPP')
+    meta = dict(tracks=tracks,items=items,project_rate=rate,item_end=end,has_instrument=instrument)
+    if scripts:
+        meta['jsfx'] = sorted(scripts)
+    meta.update(extension.describe())
     return lines,files,plugins,missing,meta
 
 
-def make_copy(lines, folder, a, b, rate):
+def make_copy(lines, folder, a, b, rate, *, render_delay=0):
     need('$' not in str(folder), 'Choose an output directory without REAPER wildcard characters')
     header = ['  RENDER_FILE '+quoted(str(folder)), '  RENDER_PATTERN "mix"',
               f'  RENDER_FMT 0 2 {rate}', '  RENDER_1X 0 0', f'  RENDER_RANGE 0 {a:.12f} {b:.12f} 0 0',
-              '  RENDER_RESAMPLE 3 0 1', '  RENDER_ADDTOPROJ 0', '  RENDER_STEMS 0',
+              '  RENDER_RESAMPLE 3 0 1', '  RENDER_ADDTOPROJ 0',
+              f'  RENDER_STEMS {DELAY_RENDER if render_delay else 0}',
               '  RENDER_DITHER 0', f'  SAMPLERATE {rate} 1 0', '  <RENDER_CFG', '    ZXZhdxgAAA==','  >']
+    if render_delay:
+        header.append(f'  RENDER_QDELAY {render_delay}')
     path = folder/'job.rpp'
     with path.open('x',encoding='utf-8',newline='\n') as f:
         for line in (lines[:1], header, lines[1:]):
@@ -250,8 +238,28 @@ def make_copy(lines, folder, a, b, rate):
     return path
 
 
-def launch(exe, job, ini, timeout):
-    cmd = [str(exe),'-newinst','-noactivate','-nosplash','-cfgfile',str(ini),'-renderproject',str(job)]
+def uses_shell(profile, lines):
+    """Match both REAPER's component number and VST3 class in the shell cache."""
+    ids = {m[1].lower() for line in lines if line.lstrip().startswith('<VST ')
+           if (m := re.search(r'\s([0-9]+\{[a-fA-F0-9]{32})\}', line))}
+    if ids:
+        for name in SHELLS:
+            cache = profile/name
+            if cache.is_file() and not cache.is_symlink() and cache.stat().st_size <= 64*1024**2:
+                with cache.open(encoding='utf8', errors='replace') as f:
+                    if any(line.partition('=')[2].strip().lower() in ids for line in f if line.startswith('pl')):
+                        return True
+    return False
+
+
+def launch(exe, job, ini, timeout, *, reference=False, shell=False):
+    cmd = [str(exe),'-newinst','-noactivate','-nosplash','-cfgfile',str(ini)]
+    if reference or shell:
+        script = job.parent/'render.lua'
+        script.write_text('local shell='+str(shell).lower()+'\n'+REFERENCE_SCRIPT, encoding='utf8')
+        cmd.extend([str(job),str(script)])
+    else:
+        cmd.extend(['-renderproject',str(job)])
     kw = {}
     if sys.platform == 'win32':
         si = subprocess.STARTUPINFO()
@@ -263,13 +271,17 @@ def launch(exe, job, ini, timeout):
     for key in ('PYTHONPATH','PYTHONHOME','DYLD_LIBRARY_PATH','DYLD_INSERT_LIBRARIES'):
         env.pop(key,None)
     env.update(TMPDIR=str(ini.parent), TEMP=str(ini.parent), TMP=str(ini.parent))
+    if reference and sys.platform == 'win32':
+        env.update(APPDATA=str(ini.parent), LOCALAPPDATA=str(ini.parent))
     proc = subprocess.Popen(cmd,cwd=job.parent,env=env,stdin=subprocess.DEVNULL,
                             stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,**kw)
     try:
-        code = proc.wait(timeout=timeout)
-    except subprocess.TimeoutExpired as exc:
+        code = wait_for_render(proc, job.parent, timeout) if reference or shell else proc.wait(timeout=timeout)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         proc.kill()
         proc.wait()
+        if not isinstance(exc,subprocess.TimeoutExpired):
+            raise
         raise ValueError('REAPER render timed out. Check first launch, missing media and plug-in dialogs in REAPER.') from exc
     need(code==0,f'REAPER exited with code {code}. No WAV delivered.')
 
@@ -293,9 +305,60 @@ def publish(wav,dest):
             raise
 
 
-def execute(q):
+def _extension_render(work, original, extension, result, compare, render_pass, checked):
+    """Prefer the mix rendered with extension state. Never publish a diagnostic pass."""
+    from mixdown_audio import verify
+    report = dict(status='unavailable' if compare else 'not_requested', records_confirmed=False)
+    result['extension_comparison'] = report
+    errors = (OSError, ValueError, RuntimeError, subprocess.SubprocessError)
+    candidate = None
+    try:
+        wav, plan = render_pass(original, reference=True)
+        check = checked(plan)
+        candidate = wav, check
+        loaded = original/'loaded.rpp'
+        need(loaded.is_file() and not loaded.is_symlink(), 'Extension readback missing.')
+        readback = ExtensionBlock()
+        with loaded.open('rb') as f:
+            inspect_rpp(limited(f), original, extensions=readback, allow_itemless=result.get('items') == 0)
+        need(not (extension.records - readback.records), 'Extension records changed or missing after load.')
+    except errors as exc:
+        result['warnings'].append(f'Could not confirm the extension render ({exc}). Trying the isolated mix.')
+    else:
+        report.update(selected='with_extensions', records_confirmed=True)
+        if not compare:
+            return candidate
+        try:
+            other, _ = render_pass(work)
+            compared = verify(plan, reference=str(other))
+            need(compared['sha256']==check['sha256'], 'Primary mix changed during comparison')
+            identical = compared['comparison']['identical']
+            report['status'] = 'identical' if identical else 'different'
+            if not identical:
+                result['warnings'].append('The two renders differ. Kept the mix with extensions. Other plug-ins may vary between runs.')
+            return wav, compared
+        except errors as exc:
+            result['warnings'].append(f'Comparison unavailable ({exc}). Kept the verified mix with extensions.')
+            return candidate
+
+    try:
+        wav, plan = render_pass(work)
+        check = checked(plan)
+    except errors:
+        if not candidate:
+            raise
+        report['selected'] = 'unconfirmed'
+        result['warnings'].append('Only the original pass yielded valid audio. Extension state could not be confirmed.')
+        return candidate
+    report['selected'] = 'isolated'
+    result['omitted_extensions'] = sorted(extension.names)
+    result['warnings'].append('Using the isolated mix without project extension records. Check the sound before use.')
+    return wav, check
+
+
+def execute(q, *, preview_bytes=None):
     allowed = {'op','action','source','destination','source_sha256','start','end','sample_rate',
-               'trusted','timeout_seconds'}
+               'trusted','timeout_seconds','compare_extensions','render_delay'}
     need(set(q)<=allowed and q.get('action','check') in ('check','render'),'Use check or render with documented fields')
     need(isinstance(q.get('source'),str),'Provide an absolute local .rpp path')
     src = local(q['source'],('.rpp',))
@@ -309,7 +372,22 @@ def execute(q):
         need(q.get('source_sha256')==sha,'Project changed or hash missing. Repeat check.')
     if render:
         need(q.get('trusted') is True,'Only render trusted projects. REAPER loads local plug-ins and project state.')
-    lines,files,plugins,missing,meta = inspect_rpp(raw,src.parent)
+    compare = q.get('compare_extensions', False)
+    need(type(compare) is bool,'compare_extensions must be a boolean')
+    extension = ExtensionBlock()
+    # A preview can isolate tracks in memory. Keep validating the original fingerprint
+    # and resolve relative media at the original project, never the preview folder.
+    content = raw if preview_bytes is None else preview_bytes
+    # Isolating a return or folder can remove every item. Only a bounded preview
+    # has an explicit duration and can report silence without publishing a WAV.
+    lines,files,plugins,missing,meta = inspect_rpp(content,src.parent,extensions=extension,
+        allow_itemless=preview_bytes is not None and 'end' in q)
+    if preview_bytes is not None:
+        meta['media_identity'] = hashlib.sha256(repr(sorted(files.items())).encode()).hexdigest()
+    native = bool(extension.names) and (compare or 'native' in extension.kinds)
+    if native:
+        meta.pop('omitted_extensions', None)
+        meta.update(extension_block='native', extension_records=sorted(extension.names))
     rate = q.get('sample_rate',meta['project_rate'] or 48000)
     need(type(rate) is int and rate in RATES,'Choose 44100, 48000, 88200, 96000, 176400 or 192000 Hz')
     a,b = q.get('start',0),q.get('end',meta['item_end'])
@@ -319,10 +397,17 @@ def execute(q):
     need(0<frames and frames*6<2**32-2**24,'Use a shorter range for a standard WAV')
     timeout = q.get('timeout_seconds',900)
     need(type(timeout) is int and 5<=timeout<=7200,'Use a timeout between 5 and 7200 seconds')
+    delay = render_delay(q, timeout, meta['has_instrument'])
     exe = executable()
     issues = []
     if not exe:
         issues.append('Install REAPER or set QQ_DADDY_REAPER to the executable or REAPER.app, then repeat check.')
+    elif not render and meta.get('jsfx'):
+        from reaper_jsfx import prepare
+        try:
+            prepare(profile_for(exe), None, meta['jsfx'])
+        except (ValueError, OSError) as exc:
+            issues.append(f'Check JSFX sources in REAPER: {exc}')
     if missing:
         issues.append('Relink missing media in REAPER, save, and repeat check.')
     dest = None
@@ -341,8 +426,14 @@ def execute(q):
                   source_sha256=sha,ready=not issues,blocking=issues,media_count=len(files),
                   missing_media=len(missing),missing_names=sorted(x.name for x in missing)[:20],
                   plugin_types=sorted(plugins),plugins_verified=False,start=a,end=b,sample_rate=rate,
-                  channels=2,encoding='PCM_24',expected_frames=frames,**meta)
+                  channels=2,encoding='PCM_24',expected_frames=frames,render_delay=delay,**meta)
     result['warnings'] = ['Saved project only. Check the master mix, routing and tail by listening.']
+    if native and not render:
+        result['warnings'].append('A disposable REAPER instance will try installed local extensions. '
+                                  'If they cannot load, the isolated mix may sound different.')
+    if 'omitted_extensions' in meta:
+        names = ', '.join(meta['omitted_extensions'])
+        result['warnings'].append(f'Temporary render copy omits {names}. Source unchanged. Verify the current mix in REAPER.')
     if plugins:
         result['warnings'].append('FX, instruments, sample libraries and external hardware are not verified. Compare with a manual reference.')
     if 'end' not in q:
@@ -352,16 +443,52 @@ def execute(q):
     need(dest is not None,'Provide a new local .wav destination')
     need(not issues,' '.join(issues))
     from mixdown_audio import verify
-    with tempfile.TemporaryDirectory(dir=dest.parent,prefix='qd-reaper-') as name:
-        work = Path(name)
-        ini = prepare_profile(work/'profile',exe,plugins,rate)
-        job = make_copy(lines,work,a,b,rate)
-        launch(exe,job,ini,timeout)
+
+    shell = 'VST' in plugins and uses_shell(profile_for(exe), lines)
+
+    def render_pass(work, reference=False):
+        if shell and not reference:
+            work = Path(scratch.enter_context(tempfile.TemporaryDirectory(prefix='qd-shell-')))
+        folder = work
+        if meta.get('jsfx') and not shell:
+            # Never put the user's script sources in a shared output folder.
+            folder = Path(scratch.enter_context(tempfile.TemporaryDirectory(prefix='qd-jsfx-')))
+        ini = prepare_profile(folder/'profile',exe,plugins,rate)
+        if meta.get('jsfx'):
+            from reaper_jsfx import prepare
+            prepare(profile_for(exe), ini.parent, meta['jsfx'])
+        rows = lines
+        if reference:
+            need(prepare_extensions(profile_for(exe),ini.parent), 'No local extension binaries available.')
+            rows = extension.with_records(lines)
+        job = make_copy(rows,work,a,b,rate,render_delay=delay)
+        if shell:
+            launch(exe,job,ini,timeout,reference=reference,shell=True)
+        elif reference:
+            launch(exe,job,ini,timeout,reference=True)
+        else:
+            launch(exe,job,ini,timeout)
         wav = work/'mix.wav'
         need(wav.is_file() and not wav.is_symlink() and list(work.glob('*.wav'))==[wav],
              'REAPER did not return a single WAV. Check source media and plug-in dialogs.')
-        check = verify(dict(output=str(wav),sample_rate=rate,encoding='PCM_24',left_seconds=a,right_seconds=b))
-        need(not check['silent'],'REAPER returned silence. Check the range, mute, routing, libraries and FX. No output saved.')
+        plan = dict(output=str(wav),sample_rate=rate,encoding='PCM_24',left_seconds=a,right_seconds=b)
+        return wav, plan
+
+    def checked(plan):
+        check = verify(plan)
+        need(preview_bytes is not None or not check['silent'],
+             'REAPER returned silence. Check the range, mute, routing, libraries and FX. No output saved.')
+        return check
+
+    with tempfile.TemporaryDirectory(dir=dest.parent,prefix='qd-reaper-') as name, ExitStack() as scratch:
+        work = Path(name)
+        if native:
+            # Keep local binary copies out of shared or synchronized output folders.
+            private = Path(scratch.enter_context(tempfile.TemporaryDirectory(prefix='qd-reference-')))
+            wav,check = _extension_render(work, private, extension, result, compare, render_pass, checked)
+        else:
+            wav,plan = render_pass(work)
+            check = checked(plan)
         need(stamp(src)==original and digest(src)==sha and all(stamp(p)==st for p,st in files.items()),
              'Source or media changed while rendering. Repeat check.')
         check['requires_review']=['master routing','FX and instruments','listen to opening, transitions and tail']

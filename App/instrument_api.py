@@ -198,7 +198,7 @@ def execute(q):
         return dict(schema=1, transport='saved_file', units='normalized 0..1',
                     operations={'instrument.discover':['optional: source, query, exact, vendor, plugin, cid, offset, limit'],
                                 'instrument.probe':['cid'],
-                                'instrument.presets':['optional: query, exact, vendor, plugin, cid, library, category, directory, programs, origin, offset, limit'],
+                                'instrument.presets':['optional: query, exact, vendor, plugin, cid, role (instrument, effect, all), library, category, directory, programs, origin, offset, limit'],
                                 'instrument.load':['preset_id','destination','optional for project: target, target_track_id, target_sha256'],
                                 'instrument.audition':['source','source_sha256','track_id','cid','seconds','notes:[{pitch,velocity,start,duration,channel?}] and optional cc:[{time,controller,value,channel?}] plus bpm OR from_track:true and optional track_start on saved CPR/NPR','optional: changes, preroll, destination WAV. Use one call for the whole phrase.'],
                                 'instrument.list':['source'],

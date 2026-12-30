@@ -3,6 +3,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import sys
 import unicodedata
 import xml.etree.ElementTree as ET
@@ -51,13 +52,66 @@ def _module_info(path):
         i+=1
     return json.loads(''.join(pieces)+text[start:])
 
+def is_instrument(row):
+    category = norm(row.get('category'))
+    return 'instrument' in category or 'synth' in category
+
+
+def _reaper_classes(modules):
+    """Read class IDs from an existing REAPER scan, without opening the host."""
+    from reaper_render import executable, profile_for
+    exe = executable()
+    if not exe:
+        return
+    profile = profile_for(exe)
+    try:
+        files = [profile/name for name in ('reaper-vstplugins64.ini', 'reaper-vstplugins.ini')]
+        cache = next((f for f in files if f.is_file() and not f.is_symlink()), None)
+        if not cache:
+            return
+        stamp = cache.stat()
+        if stamp.st_size > 64*1024**2:
+            return
+        with cache.open('rb') as stream:
+            data = stream.read(stamp.st_size + 1)
+        if len(data) != stamp.st_size or cache.stat().st_mtime_ns != stamp.st_mtime_ns:
+            return
+    except OSError:
+        return
+    # REAPER folds punctuation in module filenames. Ambiguous keys cannot
+    # identify a binary, even if one of the display names looks right.
+    paths = {}
+    for module in modules:
+        key = re.sub(r'[^a-zA-Z0-9.]', '_', module.name).casefold()
+        paths[key] = module if key not in paths else None
+    active = False
+    for line in data.decode('utf-8-sig', errors='replace').splitlines():
+        if line.startswith('['):
+            active = line.strip().lower() == '[vstcache]'
+            continue
+        if not active:
+            continue
+        match = re.fullmatch(r'([^=]+\.vst3)(?:<([0-9]+))?=[\da-f]+,([0-9]+)\{([a-f\d]{32})\}?,(.+)', line, re.I)
+        if not match:
+            continue
+        filename, component, number, identity, label = match.groups()
+        if component and component != number:
+            continue
+        module = paths.get(filename.casefold())
+        title, _, flags = label.partition('!!!')
+        name, _, suffix = title.partition(' (')
+        if not module or not name.strip() or '\ufffd' in title or not title.isprintable():
+            continue
+        instrument = flags == 'VSTi'
+        yield module, identity.upper(), name, suffix.partition(')')[0], instrument, title
+
+
 def inventory(*, include_effects=False):
     home=Path.home()
     mac=sys.platform=='darwin'
     profile=home/'Library/Preferences' if mac else Path(os.environ.get('APPDATA',home))/'Steinberg'
     records={}
     def add(f,identity,name,vendor,version,category,origin):
-        if not include_effects and 'instrument' not in norm(category) and 'synth' not in norm(category):return
         path=next((p for p in f.parents if p.suffix.lower()=='.vst3'),f)
         if path.suffix.lower()!='.vst3' or not path.is_absolute() or path.as_posix().startswith('//') or not path.exists():return
         path=path.resolve()
@@ -78,13 +132,16 @@ def inventory(*, include_effects=False):
     roots=[Path('/Library/Audio/Plug-Ins/VST3'),home/'Library/Audio/Plug-Ins/VST3'] if mac else [
         Path(os.environ.get('CommonProgramFiles','C:/Program Files/Common Files'))/'VST3',
         Path(os.environ.get('LOCALAPPDATA',home))/'Programs/Common/VST3']
+    modules=set()
     for root in roots:
         if not root.is_dir():continue
-        for folder,dirs,_ in os.walk(root):
+        for folder,dirs,files in os.walk(root):
+            modules.update(Path(folder)/name for name in files if name.lower().endswith('.vst3'))
             for name in list(dirs):
                 if not name.lower().endswith('.vst3'):continue
                 dirs.remove(name)
                 f=Path(folder)/name
+                modules.add(f)
                 try:
                     m=_module_info(f/'Contents/Resources/moduleinfo.json')
                     for c in m.get('Classes',[]):
@@ -92,7 +149,21 @@ def inventory(*, include_effects=False):
                             add(f,c['CID'],c['Name'],c.get('Vendor') or m.get('Factory Info',{}).get('Vendor'),
                                 c.get('Version',m.get('Version')),'|'.join(c.get('Sub Categories',[])),'moduleinfo')
                 except (OSError,KeyError,ValueError,TypeError,AttributeError,RecursionError):continue
-    return sorted(records.values(),key=lambda x:(norm(x['plugin']),x['cid'],x['plugin_path']))
+    known_paths={path for _,path in records}
+    known_ids={identity for identity,_ in records}
+    for path,identity,name,vendor,instrument,title in _reaper_classes(modules):
+        try:
+            if path.is_symlink():continue
+            path=local(path)
+            if (identity,path) not in records:
+                if path in known_paths or identity in known_ids:continue
+                add(path,identity,name,vendor,'','Instrument' if instrument else 'Fx','reaper_cache')
+            row=records.get((identity,path))
+            if row is not None:
+                row['reaper_name']=('VST3i: ' if instrument else 'VST3: ')+title
+        except (OSError,ValueError,RuntimeError):continue
+    rows=(row for row in records.values() if include_effects or is_instrument(row))
+    return sorted(rows,key=lambda x:(norm(x['plugin']),x['cid'],x['plugin_path']))
 
 def select(rows,identity,plugin_path=None):
     found=[x for x in rows if x['cid']==cid(identity) and
@@ -162,9 +233,14 @@ def file_info(p,ids,scope,root):
     lib=meta.get('MediaLibrary') or meta.get('LibraryName') or (dirs[0] if adapter and dirs else p.parent.name)
     category=meta.get('MusicalCategory') or meta.get('Category') or (dirs[-1] if len(dirs)>1 and adapter else None)
     h=hashdata(raw)
-    return dict(preset_id=locator([kind,ident,str(p),h]),format=kind,source=str(p),sha256=h,cid=ident,
-                plugin=info['plugin'],vendor=info['vendor'],origin=scope,file_name=p.name,internal_name=button,
-                library=lib,category=category,folder='/'.join(dirs),identity_verified=False)
+    row=dict(preset_id=locator([kind,ident,str(p),h]),format=kind,source=str(p),sha256=h,cid=ident,
+             plugin=info['plugin'],vendor=info['vendor'],origin=scope,file_name=p.name,internal_name=button,
+             library=lib,category=category,folder='/'.join(dirs),identity_verified=False)
+    if 'category' in info:
+        row['role']='instrument' if is_instrument(info) else 'effect'
+    if 'reaper_name' in info:
+        row['reaper_name']=info['reaper_name']
+    return row
 
 def matches(x,q):
     if q.get('cid') and x['cid']!=cid(q['cid']):return False

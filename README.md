@@ -295,11 +295,17 @@ Ask your agent to check the local models and split a drum recording into five WA
 
 #### Cubase、Nuendo、REAPER
 
+**REAPER 试听（未发布）**　可查询标准 VST3 预设、已保存或导入的 REAPER 预设及 `.rpl` 中的 VST 和 JSFX 预设。首次使用陌生插件时，可验证加载、指定参数和预设、发声与重开结果。可用同一段旋律比较音色，也可在工程里单听轨道、听总线和完整伴奏。可临时调整参数，按相同响度对比两段试听。先确认所用版本有 `reaper_preview`。见[试听与预设](Manuals/16-REAPER%20渲染与%20Cubase%20Pattern.md#reaper-preview)。
+
 | 软件或文件 | 离线能做什么 | 实时控制与使用限制 |
 | --- | --- | --- |
 | **Cubase** | 在 CPR 副本上加轨、改名，写音符、踏板、弯音、速度和部分自动化。可从模板使用音源。 | 14.0.41 已测选轨、推子及部分参数。12 的 MCP 只诊断连接。15、16 待实测。 |
 | **Nuendo** | 可新建 NPR，也能改已有工程中的音符、控制器和部分混音设置。可接收 Logic、ACE 等工程的可读内容。 | 14.0.40 测过音源和效果器调参与回读。需要 MIDI Remote。 |
 | **REAPER** | 可新建 RPP、剪片段、调推子和声像，改内嵌 MIDI、CC 曲线及简单自动化。 | 启用 ReaScript 可试控现场调音台和轨道效果。主输出渲染会单独启动本机 REAPER，已在 Windows 的 REAPER 7.86 实测，Mac 待验。 |
+
+**REAPER 编曲（未发布）**　可在已保存工程的副本上加轨、建文件夹、整理颜色与推子分组，复制、移动或删除 MIDI 与 WAV 片段，管理标记、区域和普通插件插槽。命令行和 MCP 都能调用。见[编曲示例](Manuals/16-REAPER%20渲染与%20Cubase%20Pattern.md#reaper-arrangement)。
+
+**REAPER 源码修复（未发布）**　离线渲染按内容处理扩展，无需维护名单。默认只导出一次。扩展加载失败会自动尝试精简副本并提示，原工程与读屏设置保持不变。详见[扩展处理与可选的声音对照](Manuals/16-REAPER%20渲染与%20Cubase%20Pattern.md#reaper-extensions)。1.5.44 安装包尚未包含此修复。
 
 #### Logic Pro、Studio One、Fender Studio
 
@@ -344,11 +350,17 @@ The middle column covers saved files. The last column covers live control and wh
 
 #### Cubase, Nuendo and REAPER
 
+**Unreleased REAPER previews**　Find standard VST3 presets, REAPER user presets and VST or JSFX presets in `.rpl` libraries. Probe one unfamiliar plug-in to check loading, requested edits, presets, audio and reload behavior. Audition a MIDI phrase or monitor a saved track, its bus path or the mix. Compare temporary settings at matched playback levels. Check for `reaper_preview` in the running build. See [monitoring and presets](Manuals/16-REAPER%20渲染与%20Cubase%20Pattern.md#reaper-preview).
+
 | DAW or format | What you can do offline | Live control and limits |
 | --- | --- | --- |
 | **Cubase** | Add or rename tracks in CPR, edit notes, pedal, bends, tempo and some automation. Reuse instrument templates. | Selected track, fader and parameter controls tested on 14.0.41. MCP diagnostics only on 12. Versions 15 and 16 await tests. |
 | **Nuendo** | Create NPR files, change notes, controllers and selected mixer settings. Import supported Logic or ACE material. | Instrument and insert controls tested on 14.0.40 with MIDI Remote. |
 | **REAPER** | Create RPP files, edit clips, faders, pan, embedded MIDI, CC curves and simple automation. | Opt-in ReaScript controls the live mixer and track FX. Master rendering starts a separate REAPER process. Tested with REAPER 7.86 on Windows. Mac pending. |
+
+**Unreleased REAPER editing**　Use the CLI or MCP to add tracks, arrange folders, link faders, edit MIDI and WAV items, mark song sections and manage ordinary FX slots. Changes go to a new saved copy. See the [arrangement examples](Manuals/16-REAPER%20渲染与%20Cubase%20Pattern.md#reaper-arrangement).
+
+**Unreleased REAPER fix**　Offline rendering handles extensions by content. It normally renders once and tries an isolated copy if extension loading fails. The source and accessibility settings stay intact. See [extension handling and optional comparison](Manuals/16-REAPER%20渲染与%20Cubase%20Pattern.md#reaper-extensions). The 1.5.44 installers predate this fix.
 
 #### Logic Pro, Studio One and Fender Studio
 

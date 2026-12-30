@@ -1,6 +1,7 @@
 """REAPER saved-file editing. Keep unrelated bytes (including opaque FX) verbatim."""
 from collections import Counter, defaultdict
 from pathlib import Path
+from uuid import uuid4
 import hashlib
 import math
 import os
@@ -11,10 +12,16 @@ from mcp_mixdown import need, local, stamp, digest
 from portable_projects import encoded, TEXT, limited, MAX_DOCUMENT
 from parameter_model import Row, Index, number
 from reaper_events import Midi
+from reaper_layout import track_info
+from reaper_markers import index_markers
 
 LANES={'volume':b'VOLENV2','pan':b'PANENV2','mute':b'MUTEENV'}
 BOUNDS={'volume':(0,4),'pan':(-1,1),'mute':(0,1)}
 TMAX=1e9
+
+
+def guid():
+    return ('{'+str(uuid4()).upper()+'}').encode('ascii')
 
 
 def sha(b):
@@ -129,16 +136,27 @@ class Document:
         self.lanes={}
         self.fx={}
         self.pools=Counter(x.split()[1].lower() for x in self.lines if x.lstrip().startswith(b'POOLEDEVTS') and len(x.split())>=2)
+        depth=0
+        self.depths=[]
         for i,t in enumerate(self.root.find(b'TRACK'),1):
             track='track-'+str(i)
             self.track_ids[track]=t
             row=self.add(track,'track',t)
             self.basic(row,t)
             self.track(row,t)
+            try:
+                metadata=track_info(self,t,depth)
+                row.values.update(metadata)
+                self.depths.append(depth)
+                depth += metadata['folder_delta']
+            except (ValueError,IndexError):
+                self.gap(track,'Unsupported folder, color or volume group')
             for item in t.find(b'ITEM'):
                 r=self.add(track,'clip',item)
                 self.basic(r,item)
                 self.clip(r,item)
+        self.end_depth=depth
+        self.markers=index_markers(self)
         for track,t in self.track_ids.items():
             self.index_fx(track,t)
             for key,tag in LANES.items():
@@ -192,6 +210,15 @@ class Document:
 
     def basic(self,r,b):
         self.scalar(r,b,'NAME','NAME',0)
+        key = b'TRACKID' if r.kind == 'track' else b'IGUID'
+        ids = [self.lines[i].split()[1:] for i in b.fields.get(key, [])]
+        header = self.lines[b.start].split()
+        if r.kind == 'track' and len(header) == 2:
+            ids.append(header[1:])
+        if ids and len(ids[0]) == 1 and all(entry == ids[0] for entry in ids):
+            tag = ids[0][0].upper()
+            if re.fullmatch(rb'\{[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}\}', tag):
+                r.values['guid'] = tag.decode('ascii')
         if r.kind=='clip':
             self.scalar(r,b,'POSITION','POSITION',0,(-TMAX,TMAX))
             self.scalar(r,b,'LENGTH','LENGTH',0,(0,TMAX))
@@ -499,13 +526,19 @@ def execute(path,q,version):
 
 def create(q):
     """Write a small, constant-tempo RPP using only supplied tracks, events and media."""
-    from reaper_events import fresh, message, validate, check, shaped, END
-    import wave
     need(q.keys()<={'op','destination','bpm','tracks','sample_rate'},'Unknown reaper.create field')
     path=destination(q.get('destination'))
     bpm=val(q.get('bpm',120),20,400)
     rate=val(q.get('sample_rate',48000),8000,384000,True)
     tracks=q.get('tracks')
+    raw,doc,report=compose(tracks,bpm,rate)
+    return dict(**publish(path,raw),**report)
+
+
+def compose(tracks,bpm,rate=48000):
+    """Build and verify new track/item chunks for creation and arrangement."""
+    from reaper_events import fresh, message, validate, check, shaped, END
+    import wave
     need(type(tracks)==list and 1<=len(tracks)<=1024,'Expected 1 to 1024 tracks')
     lines=[b'<REAPER_PROJECT 0.1 "7.0/x64" 0',b'  TEMPO '+decimal(bpm)+b' 4 4',
            b'  SAMPLERATE '+decimal(rate)+b' 0 0']
@@ -513,13 +546,13 @@ def create(q):
     contents={}
     n=0
     for track in tracks:
-        need(type(track)==dict and track.keys()<={'name','items','volume','pan','mute','solo'},'Check track fields')
+        need(type(track)==dict and 'name' in track and track.keys()<={'name','items','volume','pan','mute','solo'},'Check track fields')
         n+=1
         vol=val(track.get('volume',1),0,4)
         pan=val(track.get('pan',0),-1,1)
         mute=val(track.get('mute',0),0,1,True)
         solo=val(track.get('solo',0),0,2,True)
-        lines.extend([b'  <TRACK', b'    NAME '+encoded(track.get('name'),TEXT,True),
+        lines.extend([b'  <TRACK '+guid(), b'    NAME '+encoded(track.get('name'),TEXT,True),
                       b'    VOLPAN '+decimal(vol)+b' '+decimal(pan)+b' -1 -1 1',
                       b'    MUTESOLO %d %d 0'%(mute,solo)])
         items=track.get('items',[])
@@ -531,7 +564,7 @@ def create(q):
             kind=item.get('type')
             keys={'type','name','position_seconds'}
             pos=val(item.get('position_seconds',0),0,TMAX)
-            lines.extend([b'    <ITEM',b'      POSITION '+decimal(pos),b'      LOOP 0',
+            lines.extend([b'    <ITEM',b'      POSITION '+decimal(pos),b'      LOOP 0',b'      IGUID '+guid(),
                           b'      NAME '+encoded(item.get('name',track['name']),TEXT,True)])
             if kind=='midi':
                 need(item.keys()<=keys|{'ppq','length_ticks','events'},'Check MIDI item fields')
@@ -563,6 +596,7 @@ def create(q):
             elif kind=='wav':
                 need(item.keys()<=keys|{'path','offset_seconds','length_seconds','fadein_seconds','fadeout_seconds'},
                      'Check WAV item fields')
+                need(isinstance(item.get('path'),str),'Expected an absolute WAV path')
                 media=local(item['path'],('.wav','.wave'))
                 stamp(media)
                 with wave.open(str(media),'rb') as f:
@@ -581,4 +615,4 @@ def create(q):
     doc=Document(raw)
     need(not doc.idx.gaps and len(doc.blocks)==n and all(k in doc.midi and doc.midi[k].content()==v
          for k,v in contents.items()),'New RPP check failed')
-    return dict(**publish(path,raw),tracks=len(tracks),items=total,verified_events=sum(sum(c.values()) for c in contents.values()))
+    return raw,doc,dict(tracks=len(tracks),items=total,verified_events=sum(sum(c.values()) for c in contents.values()))

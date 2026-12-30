@@ -74,8 +74,10 @@ TOOLS={t['name']:t for t in [
                          ['x','y','width','height'])),
          [*SOURCE,'slot','cid','start','seconds'],True),
     tool('listen_render','Return up to 4 seconds from a RAM handle as PCM16 WAV, offset in seconds. '
-         'release=true also discards the entire clip after encoding. No sound device.',
-         dict(handle=HANDLE,offset=number(0,22369),seconds=number(.05,4),release=dict(type='boolean')),['handle'],True),
+         'Pass the other aligned handle as match_to on BOTH listens for level matching. Only attenuates '
+         'the playback copy. release=true discards this clip after encoding. No sound device.',
+         dict(handle=HANDLE,match_to=HANDLE,offset=number(0,22369),seconds=number(.05,4),
+              release=dict(type='boolean')),['handle'],True),
     tool('compare_renders','Compare aligned RAM previews of the same source, track, start and length. '
          'Returns before, after, level deltas and difference signal metrics.',
          dict(before=HANDLE,after=HANDLE),['before','after']),
@@ -154,6 +156,23 @@ def lookup(key):
     return _store[key]
 
 
+def playback_gain(current, other):
+    """Compute one gain per whole clip, never normalize the individual listening windows."""
+    from preview_levels import integrated, weighted_energy
+    need(current['identity'] == other['identity'], 'Choose aligned previews of the same input')
+    for clip in (current, other):
+        if 'levels' not in clip:
+            pcm = clip['pcm']
+            levels = metrics(pcm)
+            need(not levels['near_silent'], 'No reliable level for a silent preview')
+            levels['lufs'] = integrated(weighted_energy(pcm)) if len(pcm) >= 19200 else None
+            clip['levels'] = levels
+    a, b = current['levels'], other['levels']
+    unit = 'lufs' if a['lufs'] is not None and b['lufs'] is not None else 'rms_dbfs'
+    target = min(x[unit] - max(0, x['sample_peak_dbfs']) for x in (a, b))
+    return round(target - a[unit], 4), unit
+
+
 def stored(name,a):
     with _lock:
         purge()
@@ -175,11 +194,17 @@ def stored(name,a):
             return dict(released=bool(amount),bytes=amount),[]
         from live_audio import encode_window
         start=round(a.get('offset',0)*RATE)
-        buf=lookup(key)['pcm'][start:start+round(a.get('seconds',1)*RATE)]
+        clip=lookup(key)
+        buf=clip['pcm'][start:start+round(a.get('seconds',1)*RATE)]
         need(len(buf)>0,'Start lies outside the preview')
+        if 'match_to' in a:
+            gain,unit=playback_gain(clip,lookup(a['match_to']))
+            buf=buf*(10**(gain/20))
         info,wav=encode_window(key,RATE,2,buf.astype('<f4',copy=False).tobytes())
         data=json.loads(info['text'])
         data.pop('host_peak',None)
+        if 'match_to' in a:
+            data.update(match_gain_db=gain,match_method=unit)
         data.update(scope='independent_preview',offset=start/RATE,released=False)
         if a.get('release'):data['released']=bool(discard(key))
         return data,[wav]

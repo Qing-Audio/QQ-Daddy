@@ -21,8 +21,11 @@ TOOLS={t['name']:t for t in [
     tool('instrument_discover','Start here. Inventory local VST3 instruments without loading them. Optional source: saved CPR/NPR or vstpreset. For live use live_instrument_discover.',
          dict(**FILTER,source=PATH),[]),
     tool('instrument_probe','Probe a trusted installed instrument by CID in its own process. Reports public programs, parameter counts and default_id for a fresh state.',MODULE,['cid']),
-    tool('instrument_presets','Search .vstpreset and FM8 .nfm8 files. Supports query, vendor, plugin, category, library, exact, directory. Include public VST3 programs with programs=true and cid. Copy preset_id verbatim.',
+    tool('instrument_presets','Search .vstpreset and FM8 .nfm8 by query, vendor, plugin, category, library, exact or directory. '
+         'Defaults to instruments. Use role=effect or all for FX files. Include public VST3 programs with programs=true and cid. '
+         'Copy preset_id verbatim. For REAPER verify reaper_name with the host catalog.',
          dict(**FILTER,library=TEXT,category=TEXT,directory=PATH,programs=BOOL,plugin_path=PATH,
+              role=dict(type='string',enum=['instrument','effect','all']),
               origin=dict(type='string',enum=['system','factory','user','custom','program'])),[]),
     tool('instrument_load','Load preset_id or default_id in isolation. Capture, reopen and verify before saving a NEW .vstpreset. To replace an existing instance in a NEW CPR/NPR supply target, target_track_id and target_sha256. Does not touch a live host.',
          dict(preset_id=IDENT,destination=PATH,target=PATH,target_track_id=TEXT,target_sha256=SOURCE['source_sha256'],plugin_path=PATH),['preset_id','destination'],True),

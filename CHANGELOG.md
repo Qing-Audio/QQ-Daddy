@@ -1,5 +1,88 @@
 # QQ Daddy · 更新记录 / Changelog
 
+## 未发布 / Unreleased
+
+REAPER 后台实例可识别同一 VST3 文件内的多个插件，给这些组件留出初始化和应用参数的时间，再读回或渲染。调参验证可结合保存状态、显示值和逐采样对照复核未编辑参数的舍入差异。
+
+Isolated REAPER jobs use the existing VST3 shell scan and allow components to initialize and apply changes before readback or rendering. Parameter probes can verify rounding differences on untouched controls against saved state, displayed values and identical audio.
+
+在 REAPER 首次使用陌生插件时，可通过 `reaper_preview` 的 `probe` 按需检查一个插件。加载、参数读写、指定预设、实际声音和重开结果分开报告。普通试听次数不变。[插件验证与试听](Manuals/16-REAPER%20渲染与%20Cubase%20Pattern.md#reaper-preview)。
+
+Use `reaper_preview` with `action=probe` to check one unfamiliar REAPER plug-in. Inspect loading, parameter access, preset selection, audio and reload results independently. Regular previews keep their usual render count.
+
+```text
+Based on QQ Daddy by Qing Audio / Ziqing Gu.
+Original source: https://github.com/Qing-Audio/QQ-Daddy
+Modified by: LSC97LSC
+Modification date and summary: 2026-12-30 — Verify one REAPER plug-in on demand and support VST3 shell components in isolated jobs.
+```
+
+在已保存的 REAPER 工程中查找和添加 JSFX、调整公开参数、试听已导入或来自 `.rpl` 的预设。选定后另存工程并重开核对。见[JSFX 与预设](Manuals/16-REAPER%20渲染与%20Cubase%20Pattern.md#reaper-preview)。
+
+Find and add JSFX to saved REAPER tracks, adjust exposed parameters and audition imported or external `.rpl` presets. Save a new project and check the reloaded slot.
+
+```text
+Based on QQ Daddy by Qing Audio / Ziqing Gu.
+Original source: https://github.com/Qing-Audio/QQ-Daddy
+Modified by: LSC97LSC
+Modification date and summary: 2026-12-30 — Add JSFX to saved REAPER projects, preset selection and track previews.
+```
+
+在 REAPER 的 `reaper_fx` 中用 `presets` 查询已保存、已导入或随插件提供的 VST 预设，也可指定本地 .rpl 库。按记录编号试听和另存工程，不修改个人预设。修复切换均衡器预设后仍按旧参数数量核对的问题。[预设与试听说明](Manuals/16-REAPER%20渲染与%20Cubase%20Pattern.md#reaper-preview)。
+
+Find saved, imported or bundled VST presets with `reaper_fx`, or select a local .rpl library. Audition a specific entry and save to a new project without changing the personal profile. Reload verification now uses the parameter count after the preset change.
+
+```text
+Based on QQ Daddy by Qing Audio / Ziqing Gu.
+Original source: https://github.com/Qing-Audio/QQ-Daddy
+Modified by: LSC97LSC
+Modification date and summary: 2026-12-30 — Support REAPER VST preset libraries and verify dynamic parameter layouts.
+```
+
+修复只在 REAPER 扫描记录中登记的 VST3 音源查不到标准预设的问题。通用预设查询也可按需查找效果器。乐器试听与总输出渲染默认给采样留出加载时间，音源试听标记极弱信号。[查询和试听方法](Manuals/16-REAPER%20渲染与%20Cubase%20Pattern.md#reaper-preview)。
+
+Standard VST3 presets can now be found for installed modules identified by REAPER’s scan. Preset searches can include effects. Instrument previews and master renders allow time for samples to load. Very quiet instrument previews are flagged for review.
+
+```text
+Based on QQ Daddy by Qing Audio / Ziqing Gu.
+Original source: https://github.com/Qing-Audio/QQ-Daddy
+Modified by: LSC97LSC
+Modification date and summary: 2026-12-30 — Use REAPER scan metadata for VST3 lookup and allow time for samples to load.
+```
+
+REAPER 支持固定速度下的小节定位、按 GUID 找回轨道与片段、独立乐句和工程局部试听、临时调参、试听响度匹配及标准预设查询。单听无片段的返回轨时提示切换到总线模式，静音时不交付空文件。见[使用方法与限制](Manuals/16-REAPER%20渲染与%20Cubase%20Pattern.md#reaper-preview)。
+
+REAPER adds bar/beat lookup at fixed tempo, track and item lookup by GUID, isolated phrases, short saved-project previews, temporary parameters, matched listening levels and integration with standard preset queries. Direct previews of returns without local items now suggest bus mode and withhold silent files.
+
+```text
+Based on QQ Daddy by Qing Audio / Ziqing Gu.
+Original source: https://github.com/Qing-Audio/QQ-Daddy
+Modified by: LSC97LSC
+Modification date and summary: 2026-12-30 — Add saved REAPER previews, location and preset tools.
+```
+
+REAPER 编曲支持在新副本上加轨、重排、设置文件夹、颜色和推子分组。可增删、复制和移动片段，管理标记与区域，替换或移除普通轨道插件。新增七个 MCP 工具，覆盖上述操作及已有的新建工程、事件编辑、插件和受限记录查询。见[编曲说明](Manuals/16-REAPER%20渲染与%20Cubase%20Pattern.md#reaper-arrangement)。
+
+Saved REAPER arrangements now support track layouts, folders, colors, fader links, item edits, markers, regions and replacement or removal of plain FX slots. Seven new MCP tools share the saved-project CLI operations.
+
+```text
+Based on QQ Daddy by Qing Audio / Ziqing Gu.
+Original source: https://github.com/Qing-Audio/QQ-Daddy
+Modified by: LSC97LSC
+Modification date and summary: 2026-12-30 — Add saved REAPER arrangement editing, MCP tools and isolated host checks.
+```
+
+修复 REAPER 默认空监听导致的离线渲染超时。按记录内容自动处理扩展，无需名单。优先保留可能影响声音的扩展，加载失败时自动尝试隔离渲染并提示。[可选逐样本对照](Manuals/16-REAPER%20渲染与%20Cubase%20Pattern.md#reaper-extensions)默认关闭。
+
+Fixed a REAPER offline render timeout with inactive watchers. The renderer handles extension data by content, tries installed extensions for unfamiliar records and falls back to an isolated mix with a warning. Sample comparison is opt-in.
+
+```text
+Based on QQ Daddy by Qing Audio / Ziqing Gu.
+Original source: https://github.com/Qing-Audio/QQ-Daddy
+Modified by: LSC97LSC
+Modification date and summary: 2026-12-29 — Handle REAPER extension records during offline rendering and add optional audio comparison.
+```
+
 <a id="history"></a>
 ## 4. 逐版本更新记录 / Version history
 
