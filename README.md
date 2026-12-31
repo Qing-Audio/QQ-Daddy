@@ -105,6 +105,20 @@ Drop the entire ZIP into an agent chat and ask it to check what QQ Daddy can do.
 
 </details>
 
+<a name="vocal-mix-example"></a>
+
+#### 让 Agent 在后台混人声 / Mixing vocals with an agent
+
+你可以像跟混音师说话一样，把要改的声部、处理顺序和试听要求一次说清楚，让 Agent 用 QQ Daddy 在后台逐项处理。
+
+**制作人的指令 / Request**
+
+![制作人要求先旁路 EQ，重做人声的片段增益、前级增益自动化和各组电平，再用 Pro-Q 4 的线性相位 Medium 模式调均衡，合听各声部，检查人声和伴奏有没有互相遮挡。](Manuals/editions/images/vocal-mix-request.png)
+
+**Agent 的回复 / Result**
+
+![Agent 回报已处理 621 个演唱事件、5 组人声和 70 轨 Pro-Q 4，列出四个段落在 350–430 Hz 的调整前后对比，并说明离线试听与 Cubase 实际回放可能有差异。正式工程未动。](Manuals/editions/images/vocal-mix-result.png)
+
 #### 让 Agent 在后台改一段弦乐 / Edit a string part
 
 > 只改副歌的弦乐。先检查能不能读取现有音色。保留音符和力度，把表情曲线改得平缓一点。用同一段 MIDI 连续试听修改前后，给我两段试听和一份新工程。不要覆盖原稿。做不到的部分告诉我。
