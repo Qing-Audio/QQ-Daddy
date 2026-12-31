@@ -145,6 +145,18 @@ With permission, QQ ChainScope can share retained spectra, waveforms and loudnes
 
 ### 第二章　工程迁徙 / Project transfer
 
+“QQ Daddy的项目起源于原作者希望将ACE中的影视配乐工程迁徙到Nuendo中去，这样作者就可以进行下一步更细致的修改操作。Codex使用Computer Use在作者的电脑上反复在ACE和Nuendo/Cubase上操作了两天后，完成了QQ Daddy的雏形软件：ACE-DAW-Transfer 1.0.0。最初这个软件只能在ACE、Nuendo和Cubase的工程之间进行转换，且仅限于有限的参数数值。”
+
+“后来的几天原作者发现6.2 Astra似乎变得越来越聪明了，尤其是在讨论具体编曲、混音工程时，6.2Astra已经可以后台直接读取数据了。更令作者震惊的是：6.2Astra居然可以在不开Cubase的情况下，独立搓出一个cpr文件出来。”
+
+“作者大受启发，因此给这个项目进行了全新的升级：新增了扒歌用了一些常用工具(既可以给人类使用又可以给Agent使用)，让Agent可以更大程度地读取、修改cpr/npr、Acep文件，允许Agent操作例如Kontakt等第三方音源、允许Agent听见自己处理的声音、把分析音频缓存在内存，结束后释放。允许Agent看见第三方插件上的Display图表等等。。”
+
+“当6.3Astra问世时，作者在测试其能力时，发现其模仿音色、对轨、做音量自动化、预EQ、摆平衡等等方面的能力大大升级。发了一个视频，短短3天，在抖音收到12W阅读，4K点赞。越来越多的人开始加入到QQ Daddy的项目测试中来。于是逐渐开始有其他DAW的使用者开始表达希望QQ Daddy能够支持他们所使用的DAW的想法。”
+
+“作者连续一周一边工作一边修改QQ Daddy，使其可以支持更多DAW之间的工程转换(目前仅限部分功能，更适合影视配乐、音效师使用)。同时也整合了Reaper、Ableton Live上的MCP功能进去，并且QQ daddy还开放了Cubase等其他DAW的部分MCP接口(哪怕官方并没有开通)。”
+
+“目前主流DAW基本上都有支持，除了Pro Tools。作者表示等年底手上的活儿忙完以后，会尝试打通这方面的事情。包括工程迁徙和离线CLI功能。”
+
 工程迁徙就是把已保存的工程转成另一款 DAW 能继续编辑的文件。能带走哪些轨道、音符和音频片段，取决于你从哪款软件转到哪款软件。
 
 **交给 Agent**
