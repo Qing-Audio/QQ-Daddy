@@ -119,6 +119,10 @@ Drop the entire ZIP into an agent chat and ask it to check what QQ Daddy can do.
 
 ![Agent 回报已处理 621 个演唱事件、5 组人声和 70 轨 Pro-Q 4，列出四个段落在 350–430 Hz 的调整前后对比，并说明离线试听与 Cubase 实际回放可能有差异。正式工程未动。](Manuals/editions/images/vocal-mix-result.png)
 
+**补充示例 / Follow-up**
+
+![制作人提醒 Agent，两首歌的曲风不同，处理底鼓时要参考制作指南。Agent 说明会结合两轨贝斯，检查底鼓的冲击力、连续鼓点之间的低频空间和鼓尾。](Manuals/editions/images/mix-kick-follow-up.png)
+
 #### 让 Agent 在后台改一段弦乐 / Edit a string part
 
 > 只改副歌的弦乐。先检查能不能读取现有音色。保留音符和力度，把表情曲线改得平缓一点。用同一段 MIDI 连续试听修改前后，给我两段试听和一份新工程。不要覆盖原稿。做不到的部分告诉我。
